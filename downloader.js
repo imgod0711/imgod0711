@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v13";
+  const VER = "v14";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -224,6 +224,11 @@
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
 
+
+  // 받은 기록 (이 사이트 브라우저 저장소)
+  const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
+  const loadHist = () => { try { return new Set(JSON.parse(localStorage.getItem("_dl_done") || "[]")); } catch { return new Set(); } };
+  const doneHist = loadHist();
   let selected = 0;
   const rowCss = (on) =>
     "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
@@ -245,7 +250,7 @@
       : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
     meta.append(
       el("b", "display:block;font-size:15px;font-weight:600;box-sizing:border-box",
-        `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}`),
+        `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}${doneHist.has(histKey(c.u)) ? " · 받음" : ""}`),
       el("small",
         `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
         host)
@@ -621,6 +626,10 @@
         await downloadFile(item, controller);
       }
       expand();
+      try {
+        doneHist.add(histKey(list[selected].u));
+        localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
+      } catch {}
       setStatus("완료", 1);
       setTimeout(() => panel.remove(), 3000);
     } catch (err) {
@@ -637,5 +646,5 @@
       rows.forEach((r) => (r.disabled = false));
     }
   };
-  if (list.length === 1) primaryBtn.click(); // 후보 1개면 바로 시작
+  if (list.length === 1 && !doneHist.has(histKey(list[0].u))) primaryBtn.click(); // 후보 1개면 바로 시작 (받은 건 제외)
 })();
