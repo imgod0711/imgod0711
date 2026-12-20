@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.1-dev";
+  const VER = "1.1.2-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -303,7 +303,7 @@
 
   // 받은 기록 (이 사이트 브라우저 저장소)
   const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
-  const doneHist = (() => { try { return new Set(JSON.parse(localStorage.getItem("_dl_done") || "[]")); } catch { return new Set(); } })();
+  const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length ? [0] : []);
   const rowCss = (on) =>
     "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
@@ -424,12 +424,12 @@
     const to = Math.min(card.offsetHeight, innerHeight - 24); // 패널 높이는 고정돼 있어 카드 높이가 목표값 (max-height 상한 반영)
     const clear = () => { panel.style.height = ""; panel.style.overflow = ""; morphAnim = null; };
     if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { clear(); return; }
-    if (morphAnim) morphAnim.cancel();
+    if (morphAnim) { const prev = morphAnim; morphAnim = null; prev.oncancel = null; prev.cancel(); }
     morphAnim = panel.animate(
       [{ height: from + "px" }, { height: to + "px" }],
       { duration: 280, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
     morphAnim.onfinish = clear;
-    morphAnim.oncancel = () => { if (!morphAnim || morphAnim.playState === "idle") clear(); };
+    morphAnim.oncancel = clear;
     card.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 280, easing: "ease-out" });
   };
   const expand = () => {
@@ -552,7 +552,7 @@
         referrerPolicy: attempt === 1 ? "no-referrer" : undefined,
         headers: range && attempt < 2 ? { Range: "bytes=" + range.join("-") } : undefined,
       });
-      if (!res.ok) fail(res.status);
+      if (!res.ok) { try { res.body?.cancel(); } catch {} fail(res.status); }
       return await handler(res);
     } catch (err) {
       if (ctrl.signal.aborted) fail("stop");
@@ -578,12 +578,13 @@
     return [start, start + len - 1];
   };
 
-  async function parsePlaylist(url, ctrl) {
+  async function parsePlaylist(url, ctrl, depth = 0) {
     const text = await fetchRetry(url, ctrl, (res) => res.text());
     if (!text.includes("EXTM3U")) fail("bad");
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
     const is = (line, tag) => line.startsWith("#EXT-X-" + tag);
     if (text.includes("#EXT-X-STREAM-INF")) {
+      if (depth > 3) fail("bad");
       let audioUrl = null, subUrl = null;
       for (const line of lines) {
         if (is(line, "MEDIA:") && attr(line, "TYPE") === "AUDIO" && attr(line, "URI"))
@@ -602,12 +603,12 @@
         }
       });
       if (!best) fail("no");
-      const v = await parsePlaylist(best, ctrl);
+      const v = await parsePlaylist(best, ctrl, depth + 1);
       if (audioUrl && !v.audio) {
-        try { v.audio = (await parsePlaylist(audioUrl, ctrl)).segs; } catch {}
+        try { v.audio = (await parsePlaylist(audioUrl, ctrl, depth + 1)).segs; } catch {}
       }
       if (subUrl && !v.subs) {
-        try { v.subs = (await parsePlaylist(subUrl, ctrl)).segs; } catch {}
+        try { v.subs = (await parsePlaylist(subUrl, ctrl, depth + 1)).segs; } catch {}
       }
       return v;
     }
@@ -682,7 +683,7 @@
             if (seg.getAttribute("t")) t = +seg.getAttribute("t");
             const d = +seg.getAttribute("d");
             const r = +seg.getAttribute("r") || 0;
-            for (let i = 0; i <= r; i++) { times.push(t); t += d; }
+            for (let i = 0; i <= r && times.length < 20000; i++) { times.push(t); t += d; }
           }
         } else {
           const segDur = (+tmpl.getAttribute("duration") || 0) / timescale;
@@ -799,18 +800,19 @@
           } finally {
             active--;
           }
+          if (!buf.byteLength) fail("empty"); // 빈 세그먼트가 섞인 손상 파일을 완료로 저장하지 않게
           if (seg.k) {
             if (!globalThis.crypto?.subtle) fail("insecure"); // http 페이지에선 복호화 API가 없음
             const iv = new Uint8Array(16);
             (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
               .padStart(32, "0").slice(-32).match(/../g)
               .forEach((h, i) => (iv[i] = parseInt(h, 16)));
-            buf = await crypto.subtle.decrypt(
+            try { buf = await crypto.subtle.decrypt(
               { name: "AES-CBC", iv },
               await (keyCache[seg.k] ||= fetchBuf(seg.k, ctrl).then((k) =>
                 crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))),
               buf
-            );
+            ); } catch { fail("enc"); }
           }
           parts[idx] = new Blob([buf]);
           done++;
@@ -870,10 +872,10 @@
     if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
     setStatus("준비 중…", 0, true);
     let wakeLock = null;
-    navigator.wakeLock?.request("screen").then((w) => { wakeLock = w; }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
+    navigator.wakeLock?.request("screen").then((w) => { if (panel._r) wakeLock = w; else w.release().catch(() => {}); }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
     const onVis = async () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
       if (doc.visibilityState === "visible" && panel._r)
-        navigator.wakeLock?.request("screen").then((w) => { wakeLock = w; }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
+        navigator.wakeLock?.request("screen").then((w) => { if (panel._r) wakeLock = w; else w.release().catch(() => {}); }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
     };
     doc.addEventListener("visibilitychange", onVis);
 
@@ -896,7 +898,7 @@
       keepAlive = new Audio(keepAliveUrl);
       keepAlive.loop = true;
       keepAlive.volume = 1; // 볼륨을 낮추면 무음으로판정돼 미디어 바가 안 뜸
-      await keepAlive.play();
+      await Promise.race([keepAlive.play(), sleep(2000)]); // 재생 응답이 없어도 다운로드가 멈추지 않게
       if ("mediaSession" in navigator) {
         prevMetadata = navigator.mediaSession.metadata;
         navigator.mediaSession.metadata = new MediaMetadata({ title: "다운로드 중", artist: title, artwork: thumbSrc ? [{ src: thumbSrc }] : [] });
@@ -931,7 +933,7 @@
     };
     try {
       const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
-      await Promise.all(items.map(async (item, n) => {
+      const results = await Promise.allSettled(items.map(async (item, n) => {
         const tag = items.length > 1 ? "_" + (n + 1) : "";
         if (item.type === "HLS" || item.type === "DASH") {
           const { segs, audio, subs } = item.type === "HLS"
@@ -943,7 +945,10 @@
         } else {
           await downloadFile(item, controller, tag);
         }
-      }));
+      }).map((pr) => pr.catch((err) => { controller.abort(); throw err; }))); // 하나 실패하면 나머지도 중단
+      const failed = results.find((r) => r.status === "rejected" && r.reason?.message !== "stop")
+        || results.find((r) => r.status === "rejected"); // 중단된 쪽이 아닌 실제 실패 원인을 보고
+      if (failed) throw failed.reason;
       expand();
       try {
         // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
