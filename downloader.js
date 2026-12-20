@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v15";
+  const VER = "v16";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -19,10 +19,10 @@
     if (!raw) return;
     let u;
     try { u = abs(String(raw).trim()); } catch { return; }
-    const m = u.match(/\.(m3u8|mp4|webm|mov|m4v)(?:[?#]|$)/i);
+    const m = u.match(/\.(m3u8|mpd|mp4|webm|mov|m4v)(?:[?#]|$)/i);
     if (!m) return;
-    const type = m[1].toLowerCase() === "m3u8" ? "HLS" : "FILE";
-    let s = score + (type === "HLS" ? 20 : 0);
+    const type = m[1].toLowerCase() === "m3u8" ? "HLS" : m[1].toLowerCase() === "mpd" ? "DASH" : "FILE";
+    let s = score + (type === "FILE" ? 0 : 20);
     const low = u.toLowerCase();
     if (/master|playlist|index|main|stream/.test(low)) s += 8;
     if (/ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo/.test(low)) s -= 35;
@@ -39,7 +39,7 @@
       .replace(/\\\//g, "/")
       .replace(/\\u0026/gi, "&")
       .replace(/\\u003d/gi, "=");
-    (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mp4|webm|mov|m4v)(?:\?[^\s"'<>\\]*)?/gi) || [])
+    (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v)(?:\?[^\s"'<>\\]*)?/gi) || [])
       .forEach((u) => addCand(u, score));
   };
   const scanRoot = (root, baseScore) => {
@@ -495,6 +495,96 @@
     return { segs, audio: null, subs: null };
   }
 
+
+  // ================= DASH (mpd) =================
+  async function parseDash(url, ctrl) {
+    const text = await fetchRetry(url, ctrl, (res) => res.text());
+    if (!text.includes("<MPD")) fail("bad");
+    if (text.includes("ContentProtection")) fail("DRM");
+    const xml = new DOMParser().parseFromString(text, "text/xml");
+    const baseOf = (node, parentBase) => {
+      const b = [...node.children].find((c) => c.tagName === "BaseURL");
+      return b ? abs(b.textContent.trim(), parentBase) : parentBase;
+    };
+    const mpdBase = baseOf(xml.documentElement, url);
+    const dur = (() => {
+      const m = (xml.documentElement.getAttribute("mediaPresentationDuration") || "")
+        .match(/PT(?:(\d+)H)?(?:(\d+)M)?([\d.]+)S/);
+      return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + +m[3] : 0;
+    })();
+    const buildSegs = (adapt, adaptBase) => {
+      const reps = [...adapt.children].filter((c) => c.tagName === "Representation");
+      if (!reps.length) return null;
+      const rep = reps.sort((a, b) =>
+        (+b.getAttribute("bandwidth") || 0) - (+a.getAttribute("bandwidth") || 0))[0];
+      const repBase = baseOf(rep, adaptBase);
+      const tmpl = [...rep.children, ...adapt.children].find((c) => c.tagName === "SegmentTemplate");
+      const list = [...rep.children, ...adapt.children].find((c) => c.tagName === "SegmentList");
+      const fill = (pattern, num, time) => pattern
+        .replace(/\$RepresentationID\$/g, rep.getAttribute("id") || "")
+        .replace(/\$Bandwidth\$/g, rep.getAttribute("bandwidth") || "")
+        .replace(/\$Number(?:%0(\d+)d)?\$/g, (_, w) => String(num).padStart(+w || 0, "0"))
+        .replace(/\$Time\$/g, String(time))
+        .replace(/\$\$/g, "$");
+      const segs = [];
+      if (tmpl) {
+        const init = tmpl.getAttribute("initialization");
+        const media = tmpl.getAttribute("media");
+        if (!media) return null;
+        const timescale = +tmpl.getAttribute("timescale") || 1;
+        const startNumber = +tmpl.getAttribute("startNumber") || 1;
+        const timeline = [...tmpl.children].find((c) => c.tagName === "SegmentTimeline");
+        const times = [];
+        if (timeline) {
+          let t = 0;
+          for (const seg of timeline.children) {
+            if (seg.getAttribute("t")) t = +seg.getAttribute("t");
+            const d = +seg.getAttribute("d");
+            const r = +seg.getAttribute("r") || 0;
+            for (let i = 0; i <= r; i++) { times.push(t); t += d; }
+          }
+        } else {
+          const segDur = (+tmpl.getAttribute("duration") || 0) / timescale;
+          if (!segDur || !dur) return null;
+          for (let i = 0; i < Math.ceil(dur / segDur); i++) times.push(i * segDur * timescale);
+        }
+        times.forEach((t, i) => segs.push({
+          u: abs(fill(media, startNumber + i, t), repBase),
+          m: init ? abs(fill(init, startNumber, 0), repBase) : null,
+          mr: null, k: null, v: null, n: i, r: null,
+        }));
+      } else if (list) {
+        const initEl = [...list.children].find((c) => c.tagName === "Initialization");
+        const init = initEl ? abs(initEl.getAttribute("sourceURL"), repBase) : null;
+        [...list.children].filter((c) => c.tagName === "SegmentURL")
+          .forEach((seg, i) => segs.push({
+            u: abs(seg.getAttribute("media"), repBase),
+            m: init, mr: null, k: null, v: null, n: i, r: null,
+          }));
+      } else {
+        // 세그먼트 없는 단일 파일 Representation
+        segs.push({ u: repBase, m: null, mr: null, k: null, v: null, n: 0, r: null });
+      }
+      return segs.length ? segs : null;
+    };
+    let video = null, audio = null;
+    for (const period of xml.querySelectorAll("Period")) {
+      const periodBase = baseOf(period, mpdBase);
+      for (const adapt of period.children) {
+        if (adapt.tagName !== "AdaptationSet") continue;
+        const mime = adapt.getAttribute("mimeType") || adapt.getAttribute("contentType") || "";
+        const segs = buildSegs(adapt, baseOf(adapt, periodBase));
+        if (!segs) continue;
+        if (/audio/.test(mime) && !audio) audio = segs;
+        else if (/video/.test(mime) && !video) video = segs;
+        else if (!video) video = segs;
+      }
+      if (video) break;
+    }
+    if (!video) fail("no");
+    return { segs: video, audio, subs: null };
+  }
+
   const saveBlob = (parts, ext, suffix = "") => {
     const a = doc.createElement("a");
     a.href = URL.createObjectURL(new Blob(parts));
@@ -636,8 +726,10 @@
     };
     try {
       const item = list[selected];
-      if (item.type === "HLS") {
-        const { segs, audio, subs } = await parsePlaylist(item.u, controller);
+      if (item.type === "HLS" || item.type === "DASH") {
+        const { segs, audio, subs } = item.type === "HLS"
+          ? await parsePlaylist(item.u, controller)
+          : await parseDash(item.u, controller);
         await downloadHls(segs, controller);
         if (audio) await downloadHls(audio, controller, "_a");
         if (subs) await downloadHls(subs, controller, "_sub");
