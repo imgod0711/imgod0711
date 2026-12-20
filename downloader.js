@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v26";
+  const VER = "v27";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -932,6 +932,7 @@
     primaryBtn.textContent = "받는 중…";
     cancelBtn.hidden = false;
     pauseBtn.hidden = false;
+    closeBtn.style.display = "none";
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
     actions.style.flexDirection = "column";
@@ -1032,6 +1033,7 @@
       primaryBtn.textContent = "다운로드";
       cancelBtn.hidden = true;
       pauseBtn.hidden = true;
+      closeBtn.style.display = "";
       actions.style.flexDirection = "";
       rows.forEach((r) => (r.disabled = false));
     }
