@@ -371,7 +371,7 @@
   const expand = () => {
     mini.style.display = "none";
     [head, listEl, progEl, actions].forEach((e) => (e.style.display = ""));
-    card.style.padding = "16px";
+    card.style.padding = "20px";
     panel.style.width = "min(560px,calc(100vw - 24px))";
     panel.style.opacity = "1";
   };
