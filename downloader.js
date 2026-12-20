@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.33-dev";
+  const VER = "1.0.34-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -261,7 +261,7 @@
   panel.style.cssText =
     "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
     "width:min(560px,calc(100% - 24px));max-height:calc(100vh - 24px);" +
-    "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
+    "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
     "margin:0;padding:0;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
   panel.style.width = panelW;
   panel.style.left = panelLeft;
@@ -292,7 +292,7 @@
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
   listEl.setAttribute("role", "group"); // 다중 선택 체크박스 묶음 (radiogroup 아님)
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
@@ -375,7 +375,7 @@
   progEl.append(barTrack, statusEl);
   card.append(progEl);
   // 상태 전이만 알리는 라이브 영역 (진행 문구는 150ms마다 바뀌어 aria-live에 두면 소음)
-  const liveEl = el("div", "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;box-sizing:border-box");
+  const liveEl = el("div", "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;box-sizing:border-box");
   liveEl.setAttribute("aria-live", "polite");
   card.append(liveEl);
 
