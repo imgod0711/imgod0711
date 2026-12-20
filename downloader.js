@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v21";
+  const VER = "v22";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -25,12 +25,13 @@
     let s = score + (type === "FILE" ? 0 : 20);
     const low = u.toLowerCase();
     if (/master|playlist|index|main|stream/.test(low)) s += 8;
-    if (/ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo/.test(low)) s -= 35;
+    const isAd = /ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo/.test(low);
+    if (isAd) s -= 35;
     if (/1080|720|2160|4k/.test(low)) s += 4;
     if (/(360|240|144)p?\b/.test(low)) s -= 6;
     try { if (new URL(u).host === location.host) s += 3; } catch {}
     const prev = cand.get(u);
-    if (!prev || prev.score < s) cand.set(u, { u, type, score: s });
+    if (!prev || prev.score < s) cand.set(u, { u, type, score: s, ad: isAd });
   };
   const scanText = (txt, score) => {
     if (!txt) return;
@@ -93,7 +94,9 @@
   };
   collect();
   if (!cand.size) { await sleep(1200); collect(); } // 늦게 붙는 플레이어 대기
-  const list = [...cand.values()].sort((a, b) => b.score - a.score).slice(0, 9);
+  const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
+  const nonAd = allCands.filter((c) => !c.ad);
+  const list = (nonAd.length ? nonAd : allCands).slice(0, 9); // 광고 후보 숨김 (전부 광고면 유지)
 
   // ================= 제목 찾기 =================
   const titles = new Map();
