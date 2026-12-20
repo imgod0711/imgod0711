@@ -352,7 +352,7 @@
     `flex:1;min-height:48px;padding:0;border-radius:14px;border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
     "일시정지");
   pauseBtn.hidden = true;
-  const subRow = el("div", "display:flex;gap:12px;box-sizing:border-box");
+  const subRow = el("div", "display:none;gap:12px;box-sizing:border-box");
   subRow.append(pauseBtn, cancelBtn);
   actions.append(primaryBtn, subRow);
   card.append(actions);
@@ -723,6 +723,7 @@
     primaryBtn.textContent = "받는 중…";
     cancelBtn.hidden = false;
     pauseBtn.hidden = false;
+    subRow.style.display = "flex";
     closeBtn.style.display = "none";
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
@@ -814,6 +815,7 @@
       primaryBtn.textContent = "다운로드";
       cancelBtn.hidden = true;
       pauseBtn.hidden = true;
+      subRow.style.display = "none";
       closeBtn.style.display = "";
       rows.forEach((r) => (r.disabled = false));
     }
