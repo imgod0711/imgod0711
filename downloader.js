@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v16";
+  const VER = "v17";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -229,14 +229,14 @@
   const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
   const loadHist = () => { try { return new Set(JSON.parse(localStorage.getItem("_dl_done") || "[]")); } catch { return new Set(); } };
   const doneHist = loadHist();
-  let selected = 0;
+  const selected = new Set(list.length ? [0] : []);
   const rowCss = (on) =>
     "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent}` : "none"}`;
   const rows = list.map((c, idx) => {
     const b = el("button", rowCss(idx === 0));
-    b.setAttribute("role", "radio");
+    b.setAttribute("role", "checkbox");
     b.setAttribute("aria-checked", idx === 0 ? "true" : "false");
     let host = "";
     try { host = new URL(c.u).host; } catch {}
@@ -269,12 +269,14 @@
       b.append(check, meta);
     }
     b.onclick = () => {
-      selected = idx;
-      rows.forEach((r, i) => {
-        r.setAttribute("aria-checked", i === idx ? "true" : "false");
-        r.style.cssText = rowCss(i === idx);
-        r.firstChild.style.visibility = i === idx ? "visible" : "hidden";
-      });
+      if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
+      const on = selected.has(idx);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      b.style.cssText = rowCss(on);
+      b.firstChild.style.visibility = on ? "visible" : "hidden";
+      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
+      primaryBtn.disabled = !selected.size;
+      primaryBtn.style.opacity = selected.size ? "1" : ".45";
     };
     listEl.append(b);
     return b;
@@ -293,7 +295,7 @@
 
   const actions = el("div", "display:flex;gap:10px;margin-top:16px;box-sizing:border-box");
   const primaryBtn = el("button",
-    `flex:1;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
+    `flex:1;width:100%;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
   const cancelBtn = el("button",
     `min-height:48px;padding:0 20px;border-radius:14px;border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
@@ -331,7 +333,7 @@
     [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
     mini.style.display = "block";
     card.style.padding = "4px 12px";
-    panel.style.width = "min(320px,calc(100vw - 24px))";
+    panel.style.width = "min(560px,calc(100vw - 24px))";
     panel.style.maxWidth = "calc(100vw - 24px)";
     panel.style.opacity = ".92";
   };
@@ -684,7 +686,7 @@
     saveBlob(parts, ext, suffix);
   }
 
-  async function downloadFile(candItem, ctrl) {
+  async function downloadFile(candItem, ctrl, suffix = "") {
     let bytes = 0, shown = 0;
     const samples = [];
     const buf = await fetchBuf(candItem.u, ctrl, null, (d) => {
@@ -699,7 +701,7 @@
       setStatus(`${(bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s`, null);
     });
     const ext = (candItem.u.match(/\.(mp4|webm|mov|m4v)(?:[?#]|$)/i) || [, "mp4"])[1];
-    saveBlob([buf], "." + ext.toLowerCase());
+    saveBlob([buf], "." + ext.toLowerCase(), suffix);
   }
 
   primaryBtn.onclick = async () => {
@@ -725,20 +727,23 @@
       wakeLock?.release().catch(() => {});
     };
     try {
-      const item = list[selected];
-      if (item.type === "HLS" || item.type === "DASH") {
-        const { segs, audio, subs } = item.type === "HLS"
-          ? await parsePlaylist(item.u, controller)
-          : await parseDash(item.u, controller);
-        await downloadHls(segs, controller);
-        if (audio) await downloadHls(audio, controller, "_a");
-        if (subs) await downloadHls(subs, controller, "_sub");
-      } else {
-        await downloadFile(item, controller);
-      }
+      const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
+      await Promise.all(items.map(async (item, n) => {
+        const tag = items.length > 1 ? "_" + (n + 1) : "";
+        if (item.type === "HLS" || item.type === "DASH") {
+          const { segs, audio, subs } = item.type === "HLS"
+            ? await parsePlaylist(item.u, controller)
+            : await parseDash(item.u, controller);
+          await downloadHls(segs, controller, tag);
+          if (audio) await downloadHls(audio, controller, tag + "_a");
+          if (subs) await downloadHls(subs, controller, tag + "_sub");
+        } else {
+          await downloadFile(item, controller, tag);
+        }
+      }));
       expand();
       try {
-        doneHist.add(histKey(list[selected].u));
+        [...selected].forEach((i) => doneHist.add(histKey(list[i].u)));
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
       setStatus("완료", 1);
