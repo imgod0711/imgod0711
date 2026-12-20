@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v14";
+  const VER = "v15";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -299,7 +299,11 @@
     `min-height:48px;padding:0 20px;border-radius:14px;border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
     "취소");
   cancelBtn.hidden = true;
-  actions.append(primaryBtn, cancelBtn);
+  const pauseBtn = el("button",
+    `min-height:48px;padding:0 20px;border-radius:14px;border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
+    "일시정지");
+  pauseBtn.hidden = true;
+  actions.append(primaryBtn, pauseBtn, cancelBtn);
   card.append(actions);
 
   if (!list.length) {
@@ -351,6 +355,11 @@
     panel.remove();
   };
   cancelBtn.onclick = () => controller && controller.abort();
+  pauseBtn.onclick = () => {
+    panel._paused = !panel._paused;
+    pauseBtn.textContent = panel._paused ? "재개" : "일시정지";
+    if (panel._paused) setStatus("일시정지됨", null);
+  };
 
   // ================= 다운로드 =================
   // 12초간 데이터가 안 오면 끊고 재시도 (전체 시간 제한 아님)
@@ -434,10 +443,12 @@
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
     const is = (line, tag) => line.startsWith("#EXT-X-" + tag);
     if (text.includes("#EXT-X-STREAM-INF")) {
-      let audioUrl = null;
+      let audioUrl = null, subUrl = null;
       for (const line of lines) {
         if (is(line, "MEDIA:") && attr(line, "TYPE") === "AUDIO" && attr(line, "URI"))
           audioUrl = abs(attr(line, "URI"), url);
+        if (is(line, "MEDIA:") && attr(line, "TYPE") === "SUBTITLES" && attr(line, "URI") && !subUrl)
+          subUrl = abs(attr(line, "URI"), url);
       }
       let best = null, bestBw = -1;
       lines.forEach((line, idx) => {
@@ -453,6 +464,9 @@
       const v = await parsePlaylist(best, ctrl);
       if (audioUrl && !v.audio) {
         try { v.audio = (await parsePlaylist(audioUrl, ctrl)).segs; } catch {}
+      }
+      if (subUrl && !v.subs) {
+        try { v.subs = (await parsePlaylist(subUrl, ctrl)).segs; } catch {}
       }
       return v;
     }
@@ -478,7 +492,7 @@
       }
     }
     if (!segs.length) fail("no");
-    return { segs, audio: null };
+    return { segs, audio: null, subs: null };
   }
 
   const saveBlob = (parts, ext, suffix = "") => {
@@ -527,7 +541,7 @@
         for (;;) {
           if (ctrl.signal.aborted) fail("stop");
           if (next >= tasks.length) return;
-          if (active >= limit) { await sleep(150); continue; }
+          if (panel._paused || active >= limit) { await sleep(200); continue; }
           const idx = next++;
           const seg = tasks[idx];
           active++;
@@ -575,7 +589,8 @@
     }
     if (ctrl.signal.aborted) fail("stop");
     const first = segs[0];
-    const ext = "." + (first.m || /\.(m4s|mp4)/i.test(first.u) ? "mp4" : "ts");
+    const ext = /\.vtt/i.test(first.u) ? ".vtt"
+      : "." + (first.m || /\.(m4s|mp4)/i.test(first.u) ? "mp4" : "ts");
     saveBlob(parts, ext, suffix);
   }
 
@@ -603,6 +618,9 @@
     primaryBtn.disabled = true;
     primaryBtn.textContent = "받는 중…";
     cancelBtn.hidden = false;
+    pauseBtn.hidden = false;
+    panel._paused = false;
+    pauseBtn.textContent = "일시정지";
     actions.style.flexDirection = "column";
     rows.forEach((r) => (r.disabled = true));
     controller = new AbortController();
@@ -619,9 +637,10 @@
     try {
       const item = list[selected];
       if (item.type === "HLS") {
-        const { segs, audio } = await parsePlaylist(item.u, controller);
+        const { segs, audio, subs } = await parsePlaylist(item.u, controller);
         await downloadHls(segs, controller);
         if (audio) await downloadHls(audio, controller, "_a");
+        if (subs) await downloadHls(subs, controller, "_sub");
       } else {
         await downloadFile(item, controller);
       }
@@ -642,6 +661,7 @@
       primaryBtn.disabled = false;
       primaryBtn.textContent = "다운로드";
       cancelBtn.hidden = true;
+      pauseBtn.hidden = true;
       actions.style.flexDirection = "";
       rows.forEach((r) => (r.disabled = false));
     }
