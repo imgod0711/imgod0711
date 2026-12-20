@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v9";
+  const VER = "v10";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -239,13 +239,30 @@
       `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box`,
       "✓");
     const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
+    const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
+    const resHint = resM
+      ? (resM[2] ? `${resM[1]}×${resM[2]}` : `${resM[1]}p`)
+      : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
     meta.append(
-      el("b", "display:block;font-size:15px;font-weight:600;box-sizing:border-box", `후보 ${idx + 1} · ${c.type}`),
+      el("b", "display:block;font-size:15px;font-weight:600;box-sizing:border-box",
+        `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}`),
       el("small",
         `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
         host)
     );
-    b.append(check, meta);
+    const thumbSrc =
+      (videoEl && videoEl.poster) ||
+      (doc.querySelector('meta[property="og:image"]') || {}).content || "";
+    if (thumbSrc) {
+      const thumb = el("img",
+        "width:64px;height:36px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+      thumb.src = thumbSrc;
+      thumb.alt = "";
+      thumb.onerror = () => thumb.remove();
+      b.append(check, thumb, meta);
+    } else {
+      b.append(check, meta);
+    }
     b.onclick = () => {
       selected = idx;
       rows.forEach((r, i) => {
@@ -418,7 +435,8 @@
   const saveBlob = (parts, ext, suffix = "") => {
     const a = doc.createElement("a");
     a.href = URL.createObjectURL(new Blob(parts));
-    a.download = (title.replace(/[\\/:*?"<>|]/g, "").trim() || "video") + suffix + ext;
+    a.download = location.hostname.replace(/^www\./, "") + "_" +
+      (title.replace(/[\\/:*?"<>|]/g, "").trim() || "video") + suffix + ext;
     doc.body.append(a);
     a.click();
     a.remove();
@@ -544,6 +562,7 @@
         await downloadFile(item, controller);
       }
       setStatus("완료", 1);
+      setTimeout(() => panel.remove(), 3000);
     } catch (err) {
       setStatus(err.message === "stop" ? "취소했어요" : "실패: " + err.message, null);
     } finally {
@@ -555,4 +574,5 @@
       rows.forEach((r) => (r.disabled = false));
     }
   };
+  if (list.length === 1) primaryBtn.click(); // 후보 1개면 바로 시작
 })();
