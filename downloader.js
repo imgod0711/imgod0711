@@ -427,7 +427,7 @@
     fadeOut.forEach((e) => e.animate([{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(-6px)" }], { duration: 200, easing: "ease-out", fill: "forwards" }));
     fadeIn.forEach((e) => e.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }], { duration: 260, delay: 90, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" }));
     const a = panel.animate([{ height: from + "px" }, { height: to + "px" }],
-      { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" } // iOS 스프링에 가까운 감속 곡선); // 앞부분에 몰린 곡선은 스냅처럼 보여 대칭 곡선 사용
+      { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" }); // iOS 스프링에 가까운 감속 곡선
     const finish = () => {
       panel.style.height = ""; panel.style.overflow = ""; card.style.height = "";
       [...fadeOut, ...fadeIn].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel())); // fill:forwards 잔류 제거
