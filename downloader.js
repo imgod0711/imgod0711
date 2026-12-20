@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v25";
+  const VER = "v26";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -196,7 +196,18 @@
   // ================= UI (HIG) =================
   // 사이트 CSS 간섭과 CSP(style-src)가 인라인 <style>을 막는 경우를 피하려고
   // 섀도우 DOM + CSSOM(style 속성 직접 설정)으로만 스타일링한다.
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = (() => {
+    // 사이트 배경 밝기를 먼저 보고, 투명하면 시스템 설정을 따른다
+    for (const node of [doc.body, doc.documentElement]) {
+      if (!node) continue;
+      const m = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
+      if (!m || m.length < 3) continue;
+      const [r, g, b, a = 1] = m.map(Number);
+      if (a === 0) continue;
+      return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  })();
   const C = dark
     ? { text: "#f5f5f7", sub: "#98989f", bg: "rgba(28,28,30,.88)", border: "rgba(255,255,255,.14)",
         row: "rgba(120,120,128,.20)", accent: "#0a84ff", accentBg: "rgba(10,132,255,.22)",
