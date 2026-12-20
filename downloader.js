@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.2";
+  const VER = "0.3.3";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -392,6 +392,11 @@
   mini.onclick = () => { expand(); armIdle(); };
   panel.addEventListener("pointerdown", () => { if (panel._r) armIdle(); });
   doc.documentElement.append(panel);
+  addEventListener("scroll", () => {
+    if (!panel.isConnected) return;
+    if (panel._r) collapse();
+    else panel.remove();
+  }, { passive: true, capture: true });
 
   const setStatus = (txt, frac) => {
     progEl.hidden = false;
@@ -1035,7 +1040,6 @@
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
       setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1);
-      setTimeout(() => panel.remove(), 3000);
     } catch (err) {
       expand();
       const ERRMSG = {
