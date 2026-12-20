@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.10";
+  const VER = "0.3.11";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -275,8 +275,7 @@
 
   // 받은 기록 (이 사이트 브라우저 저장소)
   const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
-  const loadHist = () => { try { return new Set(JSON.parse(localStorage.getItem("_dl_done") || "[]")); } catch { return new Set(); } };
-  const doneHist = loadHist();
+  const doneHist = (() => { try { return new Set(JSON.parse(localStorage.getItem("_dl_done") || "[]")); } catch { return new Set(); } })();
   const selected = new Set(list.length ? [0] : []);
   const rowCss = (on) =>
     "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
