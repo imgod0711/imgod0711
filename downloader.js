@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.1";
+  const VER = "0.3.2";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -62,7 +62,7 @@
     // 스크립트 안의 URL
     root.querySelectorAll("script").forEach((el) => scanText(el.textContent, baseScore + 12));
     // 섀도우 DOM 안의 video
-    root.querySelectorAll("*").forEach((el) => {
+    root.querySelectorAll("div,section,article,main").forEach((el) => {
       if (el.shadowRoot) {
         el.shadowRoot.querySelectorAll("video,source").forEach((v) =>
           addCand(v.currentSrc || v.src, baseScore + 28));
@@ -188,6 +188,7 @@
   tabParts.forEach((part, idx) => addTitle(part, 55 + idx * 2));
   if (tabParts.length > 1) addTitle(tabParts[0], 70);
   // DOM 텍스트 스캔 (보이는 것만, 제목다운 클래스/위치 가점)
+  const videoRect = videoEl ? videoEl.getBoundingClientRect() : null;
   [...doc.querySelectorAll("div,p,span,a")].slice(0, 4000).forEach((el) => {
     if (!el.offsetWidth && !el.offsetHeight) return; // 숨김 요소 제외
     const txt = [...el.childNodes]
@@ -201,8 +202,8 @@
     if (/title|subject|headline|heading/.test(key)) s += 30;
     if (el.closest("nav,footer,aside,header")) s -= 40;
     if (videoEl && (videoEl.compareDocumentPosition(el) & 4)) s += 15; // 영상 뒤쪽
-    if (videoEl) {
-      const dist = Math.abs(el.getBoundingClientRect().top - videoEl.getBoundingClientRect().bottom);
+    if (videoRect && /title|subject|headline|heading/.test(key)) {
+      const dist = Math.abs(el.getBoundingClientRect().top - videoRect.bottom);
       if (dist < 200) s += 12; else if (dist < 600) s += 5;
     }
     addTitle(txt, s);
@@ -242,7 +243,7 @@
   panel.style.cssText =
     "position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
     "width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;" +
-    "margin:0;padding:0;z-index:2147483647;box-sizing:border-box";
+    "margin:0;padding:0;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
   const root = panel.attachShadow({ mode: "open" });
   const card = el("div",
     "box-sizing:border-box;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
