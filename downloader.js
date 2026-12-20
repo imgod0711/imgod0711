@@ -77,7 +77,7 @@
   t.documentElement.append(f);
   const d = f.children[0];
   const h = (t) => (d.textContent = t);
-  h(p + "\n[v3]");
+  h(p + "\n[v4]");
   const y = [...f.getElementsByTagName("button")];
   const g = y[y.length - 1];
   let E;
@@ -88,7 +88,6 @@
     try {
       const res = await fetch(t, {
         signal: AbortSignal.any([e.signal, s]),
-        priority: "high",
         headers: a ? { Range: "bytes=" + a.join("-") } : void 0,
       });
       if (!res.ok) {
@@ -101,8 +100,11 @@
       }
       return await n(res);
     } catch (c) {
-      if (e.signal.aborted && r("stop"), (s.aborted || "TypeError" == c.name) && o < 2)
+      if (e.signal.aborted) r("stop");
+      if ((s.aborted || "TypeError" == c.name) && o < 3) {
+        await new Promise((r) => setTimeout(r, 700 * (o + 1)));
         return b(t, e, n, o + 1, a);
+      }
       r(s.aborted ? "time" : "TypeError" == c.name ? "CORS" : c.message);
     }
   }
@@ -178,7 +180,7 @@
         (sec > 0 ? (mb / sec).toFixed(1) : "0") + "MB/s");
     };
     try {
-      await Promise.all(Array.from({ length: 12 }, async () => {
+      await Promise.all(Array.from({ length: 6 }, async () => {
         for (; i < a.length;) {
           const t = i++;
           const e = a[t];
@@ -220,8 +222,6 @@
     t.onclick = async () => {
       if (f._r) return;
       f._r = true;
-      // 재생 중인 플레이어가 대역폭을 나눠 쓰지 않게 멈춘다
-      t.querySelectorAll("video").forEach((v) => { try { v.pause(); } catch {} });
       g.hidden = false;
       const t = (E = new AbortController());
       try {
