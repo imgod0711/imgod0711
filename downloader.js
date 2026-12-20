@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.18-dev";
+  const VER = "1.1.19-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -414,8 +414,16 @@
 
   // 다운로드 중엔 잠시 뒤 작은 알약으로 접혀 영상을 가리지 않는다. 누르면 다시 펼침.
   const mini = el("button",
-    `display:none;width:100%;min-height:44px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:15px;font-weight:600;letter-spacing:-.2px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;padding:0`, // 긴 상태 문구가 두 줄로 늘어나지 않게 한 줄 말줄임 (전체는 펼치면 보임)
-    "받는 중…");
+    `display:none;width:100%;border:0;cursor:pointer;background:transparent;color:${C.text};font:inherit;text-align:left;font-variant-numeric:tabular-nums;box-sizing:border-box;padding:0`);
+  // 축소 패널은 줄글 대신 큰 퍼센트 + 작은 상세 + 진행 바
+  const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
+  const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "↓ 받는 중…");
+  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`);
+  miniRow.append(miniPct, miniDetail);
+  const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
+  const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:2px;box-sizing:border-box`);
+  miniTrack.append(miniBar);
+  mini.append(miniRow, miniTrack);
   card.append(mini);
   let miniFocused = false;
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
@@ -545,8 +553,10 @@
     statusEl.textContent = txt;
     if (say) announce(txt);
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
-    mini.textContent = "↓ " + txt; // 텍스트 화살표: 기기별 컬러 이모지 렌더링 방지
-    mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt); // 말줄임으로 잘려도 전체 상태는 접근성 라벨에 남김
+    miniPct.textContent = frac != null ? `↓ ${Math.round(frac * 100)}%` : "↓ " + txt.split(" · ")[0];
+    miniDetail.textContent = frac != null ? txt : txt.split(" · ").slice(1).join(" · ");
+    if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
+    mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
       const pct = Math.min(100, Math.max(0, frac * 100));
       barEl.style.width = pct + "%";
