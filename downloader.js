@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.17";
+  const VER = "0.3.18";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -422,7 +422,10 @@
     try {
       const res = await fetch(url, {
         signal: AbortSignal.any([ctrl.signal, timeout]),
-        headers: range ? { Range: "bytes=" + range.join("-") } : undefined,
+        // 재시도마다 요청 형태를 바꿔 CORS/Referer 차단을 우회 시도
+        credentials: attempt === 1 ? "omit" : undefined,
+        referrerPolicy: attempt === 1 ? "no-referrer" : undefined,
+        headers: range && attempt < 2 ? { Range: "bytes=" + range.join("-") } : undefined,
       });
       if (!res.ok) fail(res.status);
       return await handler(res);
