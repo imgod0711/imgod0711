@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.19";
+  const VER = "0.3.20";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -372,7 +372,10 @@
   let idleTimer = null;
   const expand = () => {
     mini.style.display = "none";
-    [head, listEl, progEl, actions].forEach((e) => (e.style.display = ""));
+    head.style.display = "";
+    progEl.style.display = "";
+    listEl.style.display = "flex";
+    actions.style.display = "flex";
     card.style.padding = "20px";
     panel.style.width = "min(560px,calc(100vw - 24px))";
     panel.style.opacity = "1";
