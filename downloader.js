@@ -392,8 +392,9 @@
   mini.onclick = () => { expand(); armIdle(); };
   panel.addEventListener("pointerdown", () => { if (panel._r) armIdle(); });
   doc.documentElement.append(panel);
-  addEventListener("scroll", () => {
+  addEventListener("scroll", (e) => {
     if (!panel.isConnected) return;
+    if (e.composedPath && e.composedPath().includes(panel)) return; // 패널 내부 스크롤 제외
     if (panel._r) collapse();
     else panel.remove();
   }, { passive: true, capture: true });
