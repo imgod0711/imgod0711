@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.1-dev";
+  const VER = "1.0.33-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -12,6 +12,15 @@
   const abs = (u, base) => new URL(u, base || location.href).href;
   const fail = (m) => { throw Error(m); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)").matches;
+  const bgAlpha = reducedTransparency ? ".97" : ".88"; // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
+  const panelBlur = reducedTransparency ? "none" : "blur(20px) saturate(1.6)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
+  const moreContrast = matchMedia("(prefers-contrast: more)").matches; // 대비 강화 설정이면 보조 텍스트·테두리를 진하게
+  const forcedColors = matchMedia("(forced-colors: active)").matches; // Windows 고대비에선 그림자·배경이 강제 팔레트로 대체됨
+  // 가로 모드 노치: 좌우 safe-area만큼 너비를 줄이고 중심을 그 차이만큼 옮겨 양쪽 여백이 같아지게 (env 미지원 브라우저는 기존 선언 유지)
+  const panelMaxW = "calc(100% - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))";
+  const panelW = `min(560px,${panelMaxW})`;
+  const panelLeft = "calc(50% + (env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)) / 2)";
 
   // ================= 비디오 후보 찾기 =================
   const cand = new Map(); // url -> {u,type,score}
@@ -97,12 +106,20 @@
     // 패널 먼저 띄우고 탐색 표시, 재생 시작/늦은 플레이어 자동 감지 (최대 8초)
     const searching = doc.createElement("div");
     searching.id = "_v";
+    searching._r = true; // 탐색 중 재실행하면 패널이 중복으로 쌓이지 않게
     searching.style.cssText =
-      "position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
-      "z-index:2147483647;background:rgba(28,28,30,.88);color:#f5f5f7;border-radius:16px;" +
-      "padding:14px 18px;font:15px system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.28)";
-    searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요";
+      "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+      "z-index:2147483647;background:rgba(28,28,30," + bgAlpha + ");color:#f5f5f7;border-radius:16px;" +
+      "-webkit-backdrop-filter:" + panelBlur + ";backdrop-filter:" + panelBlur + ";" + // 본 패널과 같은 유리 재질 (투명도 줄이기 설정도 함께 따름)
+      "padding:14px 18px;font:15px system-ui,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;box-shadow:0 12px 40px rgba(0,0,0,.28);" +
+      "max-width:calc(100% - 24px);box-sizing:border-box;text-align:center";
+    searching.style.maxWidth = panelMaxW;
+    searching.style.left = panelLeft;
+    searching.style.colorScheme = "dark"; // 항상 어두운 패널이라 스크롤바 등 시스템 렌더링도 어둡게
+    searching.lang = "ko"; // 페이지 언어와 달라도 한국어 UI로 읽히게
+    searching.setAttribute("role", "status"); // 스크린리더에도 탐색 중임을 알림
     doc.documentElement.append(searching);
+    searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요"; // DOM에 붙인 뒤 텍스트를 넣어야 라이브 영역으로 읽히는 기기가 있음
     const deadline = Date.now() + 8000;
     while (!cand.size && Date.now() < deadline) {
       await sleep(500);
@@ -226,10 +243,10 @@
     return matchMedia("(prefers-color-scheme: dark)").matches;
   })();
   const C = dark
-    ? { text: "#f5f5f7", sub: "#98989f", bg: "rgba(28,28,30,.88)", border: "rgba(255,255,255,.14)",
+    ? { text: "#f5f5f7", sub: moreContrast ? "#d1d1d6" : "#98989f", bg: `rgba(28,28,30,${bgAlpha})`, border: `rgba(255,255,255,${moreContrast ? ".35" : ".14"})`,
         row: "rgba(120,120,128,.20)", accent: "#0a84ff", accentBg: "rgba(10,132,255,.22)",
         danger: "#ff453a", dangerBg: "rgba(255,69,58,.16)", track: "rgba(120,120,128,.35)" }
-    : { text: "#1c1c1e", sub: "#6e6e73", bg: "rgba(250,250,252,.88)", border: "rgba(60,60,67,.18)",
+    : { text: "#1c1c1e", sub: moreContrast ? "#48484a" : "#6e6e73", bg: `rgba(250,250,252,${bgAlpha})`, border: `rgba(60,60,67,${moreContrast ? ".38" : ".18"})`,
         row: "rgba(120,120,128,.10)", accent: "#007aff", accentBg: "rgba(0,122,255,.14)",
         danger: "#ff3b30", dangerBg: "rgba(255,59,48,.12)", track: "rgba(120,120,128,.25)" };
   const el = (tag, css, text) => {
@@ -240,16 +257,24 @@
   };
   const panel = doc.createElement("div");
   panel.id = "_v";
+  panel.lang = "ko"; // 섀도우 DOM 안 한국어 UI가 페이지 언어로 읽히지 않게
   panel.style.cssText =
-    "position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
-    "width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;" +
+    "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+    "width:min(560px,calc(100% - 24px));max-height:calc(100vh - 24px);" +
+    "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
     "margin:0;padding:0;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
+  panel.style.width = panelW;
+  panel.style.left = panelLeft;
+  panel.style.colorScheme = dark ? "dark" : "light"; // 패널 테마와 스크롤바 등 시스템 렌더링 색을 맞춤 (사이트 테마와 달라도 패널 안은 일관)
   const root = panel.attachShadow({ mode: "open" });
   const card = el("div",
-    "box-sizing:border-box;direction:ltr;text-align:left;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
-    `color:${C.text};background:${C.bg};-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);` +
+    "box-sizing:border-box;direction:ltr;text-align:left;-webkit-text-size-adjust:100%;text-size-adjust:100%;" + // iOS 가로 모드 텍스트 자동 확대가 패널 레이아웃을 깨지 않게
+    "font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
+    `color:${C.text};background:${C.bg};-webkit-backdrop-filter:${panelBlur};backdrop-filter:${panelBlur};` +
     `border:.5px solid ${C.border};border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:20px`);
-  root.append(card);
+  // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
+  root.append(el("style", null,
+    `@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}`), card);
 
   const head = el("div", "position:relative;box-sizing:border-box;padding-right:44px;min-height:32px");
   const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
@@ -260,15 +285,15 @@
     list.length ? `후보 ${list.length}개 · ${VER}` : `동영상을 찾지 못했어요 · ${VER}`);
    titleBox.append(ttl, sub);
   const closeBtn = el("button",
-    `width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:rgba(120,120,128,.16);color:${C.sub};font-size:15px;position:absolute;right:0;top:0;box-sizing:border-box;padding:0`,
-    "✕");
+    `width:44px;height:44px;margin:-6px -6px 0 0;border:0;cursor:pointer;background:radial-gradient(circle,rgba(120,120,128,.16) 0 16px,transparent 16px);color:${C.sub};font-size:15px;position:absolute;right:0;top:0;box-sizing:border-box;padding:0`, // 터치 44px(HIG), 보이는 원은 32px 유지
+    "✕\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지 (↓와 같은 처리)
   closeBtn.setAttribute("aria-label", "닫기");
   head.append(titleBox, closeBtn);
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box");
-  listEl.setAttribute("role", "radiogroup");
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
+  listEl.setAttribute("role", "group"); // 다중 선택 체크박스 묶음 (radiogroup 아님)
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
 
@@ -280,16 +305,22 @@
   const rowCss = (on) =>
     "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
-    `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent}` : "none"}`;
+    `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent}` : "none"}` +
+    (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
+  const thumbSrc = // 모든 행이 같은 썸네일이라 행마다 다시 찾지 않는다
+    (videoEl && videoEl.poster) ||
+    (doc.querySelector('meta[property="og:image"]') || {}).content || "";
   const rows = list.map((c, idx) => {
     const b = el("button", rowCss(idx === 0));
     b.setAttribute("role", "checkbox");
     b.setAttribute("aria-checked", idx === 0 ? "true" : "false");
     let host = "";
     try { host = new URL(c.u).host; } catch {}
+    if (host) b.title = host; // 말줄임된 host 전체를 툴팁으로 확인 (전체 URL·서명 쿼리는 노출하지 않음)
     const check = el("span",
       `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box`,
-      "✓");
+      "✓\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
+    check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
     const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
     const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
     const resHint = resM
@@ -302,15 +333,14 @@
         `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
         host)
     );
-    const thumbSrc =
-      (videoEl && videoEl.poster) ||
-      (doc.querySelector('meta[property="og:image"]') || {}).content || "";
     if (thumbSrc) {
       const thumb = el("img",
         "width:64px;height:36px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
-      thumb.src = thumbSrc;
       thumb.alt = "";
+      thumb.loading = "lazy"; // 목록 스크롤 밖 썸네일은 늦게 로드 (src보다 먼저 지정)
+      thumb.decoding = "async"; // 디코딩이 패널 표시를 막지 않게
       thumb.onerror = () => thumb.remove();
+      thumb.src = thumbSrc;
       b.append(check, thumb, meta);
     } else {
       b.append(check, meta);
@@ -332,13 +362,22 @@
   const progEl = el("div", "margin-top:14px;box-sizing:border-box");
   progEl.hidden = true;
   const barTrack = el("div", `height:6px;border-radius:3px;background:${C.track};overflow:hidden;box-sizing:border-box`);
-  const barEl = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:3px;box-sizing:border-box`);
+  barTrack.setAttribute("role", "progressbar"); // 스크린리더에도 진행률 노출 (시각 변화 없음)
+  barTrack.setAttribute("aria-label", "다운로드 진행률");
+  barTrack.setAttribute("aria-valuemin", "0");
+  barTrack.setAttribute("aria-valuemax", "100");
+  barTrack.setAttribute("aria-valuenow", "0");
+  const barEl = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:3px;box-sizing:border-box` +
+    (forcedColors ? ";forced-color-adjust:none;background:Highlight" : "")); // 고대비에선 진행 바 채움이 배경과 같은 색으로 강제되지 않게
   barTrack.append(barEl);
   const statusEl = el("div",
-    `font-size:13px;color:${C.sub};margin-top:8px;font-variant-numeric:tabular-nums;box-sizing:border-box`);
-  statusEl.setAttribute("aria-live", "polite");
+    `font-size:13px;color:${C.sub};margin-top:8px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;box-sizing:border-box`);
   progEl.append(barTrack, statusEl);
   card.append(progEl);
+  // 상태 전이만 알리는 라이브 영역 (진행 문구는 150ms마다 바뀌어 aria-live에 두면 소음)
+  const liveEl = el("div", "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;box-sizing:border-box");
+  liveEl.setAttribute("aria-live", "polite");
+  card.append(liveEl);
 
   const actions = el("div", "display:flex;flex-direction:column;margin-top:20px;box-sizing:border-box");
   const primaryBtn = el("button",
@@ -352,6 +391,7 @@
     `flex:1;min-height:48px;padding:0;border-radius:14px;border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
     "일시정지");
   pauseBtn.hidden = true;
+  pauseBtn.setAttribute("aria-pressed", "false"); // 토글 상태는 라벨만이 아니라 상태로도 전달
   const subRow = el("div", "display:none;gap:8px;margin-top:8px;box-sizing:border-box");
   subRow.append(pauseBtn, cancelBtn);
   actions.append(primaryBtn, subRow);
@@ -366,48 +406,79 @@
 
   // 다운로드 중엔 잠시 뒤 작은 알약으로 접혀 영상을 가리지 않는다. 누르면 다시 펼침.
   const mini = el("button",
-    `display:none;width:100%;min-height:40px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:13px;font-variant-numeric:tabular-nums;box-sizing:border-box;padding:0`,
+    `display:none;width:100%;min-height:44px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;padding:0`, // 긴 상태 문구가 두 줄로 늘어나지 않게 한 줄 말줄임 (전체는 펼치면 보임)
     "받는 중…");
   card.append(mini);
-  let idleTimer = null;
+  let idleTimer = null, miniFocused = false;
   const expand = () => {
+    if (root.activeElement === mini) miniFocused = true; // 숨겨지면 포커스가 사라져 종료 시 복원용으로 기억
     mini.style.display = "none";
     head.style.display = "";
     progEl.style.display = "";
     listEl.style.display = "flex";
     actions.style.display = "flex";
     card.style.padding = "20px";
-    panel.style.width = "min(560px,calc(100vw - 24px))";
+    panel.style.width = panelW;
     panel.style.opacity = "1";
   };
   const collapse = () => {
     if (!panel._r) return;
     [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
     mini.style.display = "block";
+    if (root.activeElement && root.activeElement !== mini) mini.focus(); // 숨겨지는 요소에 포커스가 남지 않게
     card.style.padding = "4px 12px";
-    panel.style.width = "min(560px,calc(100vw - 24px))";
-    panel.style.maxWidth = "calc(100vw - 24px)";
+    panel.style.width = panelW;
+    panel.style.maxWidth = panelMaxW;
     panel.style.opacity = ".92";
   };
   const armIdle = () => {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(collapse, 3000);
+    idleTimer = setTimeout(() => {
+      const a = root.activeElement;
+      let kb = false;
+      try { kb = !!a && a !== mini && a.matches(":focus-visible"); } catch {} // 키보드 포커스 중엔 접지 않음 (마우스 포커스는 기존대로 접힘)
+      if (kb) armIdle(); else collapse();
+    }, 3000);
   };
-  mini.onclick = () => { expand(); armIdle(); };
+  mini.onclick = (e) => { expand(); miniFocused = false; armIdle(); if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
   panel.addEventListener("pointerdown", () => { if (panel._r) armIdle(); });
   doc.documentElement.append(panel);
-  addEventListener("scroll", (e) => {
-    if (!panel.isConnected) return;
+  const onScroll = (e) => {
+    if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
+      removeEventListener("scroll", onScroll, { capture: true });
+      return;
+    }
     if (e.composedPath && e.composedPath().includes(panel)) return; // 패널 내부 스크롤 제외
     if (panel._r) collapse();
-    else panel.remove();
-  }, { passive: true, capture: true });
+    else { removeEventListener("scroll", onScroll, { capture: true }); panel.remove(); }
+  };
+  addEventListener("scroll", onScroll, { passive: true, capture: true });
+  const onKey = (e) => {
+    if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리
+      removeEventListener("keydown", onKey, true);
+      return;
+    }
+    // 다운로드 중·전체화면 중에는 Esc를 가로채지 않는다
+    if (e.key === "Escape" && !panel._r && !doc.fullscreenElement) panel.remove();
+  };
+  addEventListener("keydown", onKey, true);
 
-  const setStatus = (txt, frac) => {
+  const announce = (txt) => { // 같은 문구 반복 시에도 라이브 영역이 다시 알리게 끝 공백을 번갈아 붙임
+    liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
+  };
+  const setStatus = (txt, frac, say) => {
     progEl.hidden = false;
     statusEl.textContent = txt;
-    mini.textContent = "⬇ " + txt;
-    if (frac != null) barEl.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
+    if (say) announce(txt); // 시작·일시정지·완료·실패만 스크린리더에 알림
+    mini.textContent = "↓ " + txt; // 텍스트 화살표: 기기별 컬러 이모지 렌더링 방지
+    mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt); // 말줄임으로 잘려도 전체 상태는 접근성 라벨에 남김
+    if (frac != null) {
+      const pct = Math.min(100, Math.max(0, frac * 100));
+      barEl.style.width = pct + "%";
+      barTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
+    } else {
+      barTrack.removeAttribute("aria-valuenow"); // 전체 크기를 모르는 FILE 등은 0%로 고정하지 않고 불확정 진행으로 알림
+    }
   };
   let controller = null;
   closeBtn.onclick = () => {
@@ -418,15 +489,17 @@
   pauseBtn.onclick = () => {
     panel._paused = !panel._paused;
     pauseBtn.textContent = panel._paused ? "재개" : "일시정지";
-    if (panel._paused) setStatus("일시정지됨", null);
+    pauseBtn.setAttribute("aria-pressed", panel._paused ? "true" : "false");
+    if (panel._paused) setStatus("일시정지됨", null, true);
+    else announce("재개");
   };
 
   // ================= 다운로드 (원본 로직) =================
   async function fetchRetry(url, ctrl, handler, attempt = 0, range) {
-    const timeout = AbortSignal.timeout(20000);
+    const timeout = AbortSignal.timeout ? AbortSignal.timeout(20000) : null; // 구형 브라우저는 타임아웃 없이 진행
     try {
       const res = await fetch(url, {
-        signal: AbortSignal.any([ctrl.signal, timeout]),
+        signal: timeout && AbortSignal.any ? AbortSignal.any([ctrl.signal, timeout]) : ctrl.signal,
         // 재시도마다 요청 형태를 바꿔 CORS/Referer 차단을 우회 시도
         credentials: attempt === 1 ? "omit" : undefined,
         referrerPolicy: attempt === 1 ? "no-referrer" : undefined,
@@ -436,9 +509,9 @@
       return await handler(res);
     } catch (err) {
       if (ctrl.signal.aborted) fail("stop");
-      if ((timeout.aborted || err.name === "TypeError") && attempt < 2)
+      if ((timeout?.aborted || err.name === "TypeError") && attempt < 2)
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
-      fail(timeout.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
+      fail(timeout?.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
     }
   }
   const fetchBuf = (url, ctrl, range, onBytes) =>
@@ -509,7 +582,7 @@
         const method = attr(line, "METHOD");
         if (method === "NONE") { keyUrl = keyIv = null; }
         else if (method === "AES-128") { keyUrl = abs(attr(line, "URI"), url); keyIv = attr(line, "IV"); }
-        else fail(method);
+        else fail("enc"); // SAMPLE-AES 등 미지원 암호화 — 원문 대신 사람 말로 표시
       }
     }
     if (!segs.length) fail("no");
@@ -608,14 +681,21 @@
 
   let savedBytes = 0;
   const saveBlob = (parts, ext, suffix = "") => {
-    savedBytes += parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
+    const total = parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
+    if (!total) fail("empty"); // 빈 파일을 저장하고 "완료"로 표시하지 않게
+    savedBytes += total;
     const a = doc.createElement("a");
     a.href = URL.createObjectURL(new Blob(parts));
-    a.download = (location.hostname.replace(/^www\./, "") + "_" +
-      (title.replace(/[\\/:*?"<>|]/g, "").trim() || "video")).slice(0, 120) + suffix + ext;
-    doc.body.append(a);
+    // 글자 수가 아닌 바이트 기준: 한글 제목은 120자여도 255바이트 파일명 한도를 넘을 수 있다
+    let name = ((location.hostname.replace(/^www\./, "") || "video") + "_" + // file:// 등 hostname 없는 페이지는 _제목으로 시작하지 않게
+      (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").trim() || "video")).slice(0, 120);
+    const enc = new TextEncoder();
+    while (enc.encode(name + suffix + ext).length > 240) name = name.slice(0, -1);
+    a.download = name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
+    (doc.body || doc.documentElement).append(a); // body 없는 페이지(프레임셋 등)에서도 저장되게
     a.click();
     a.remove();
+    parts.length = 0; // 저장용 Blob이 이미 만들어졌으니 세그먼트 버퍼 참조를 바로 놓아 메모리 누적 완화
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
 
@@ -631,6 +711,7 @@
     let limit = 3, active = 0, lastErr = 0;
     const samples = [];
     const prog = () => {
+      if (panel._paused) return; // 일시정지 표시 고정 (재개하면 다음 진행에서 갱신)
       const now = performance.now();
       if (now - shown < 150 && done < tasks.length) return;
       shown = now;
@@ -672,6 +753,7 @@
             active--;
           }
           if (seg.k) {
+            if (!globalThis.crypto?.subtle) fail("insecure"); // http 페이지에선 복호화 API가 없음
             const iv = new Uint8Array(16);
             (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
               .padStart(32, "0").slice(-32).match(/../g)
@@ -719,29 +801,38 @@
     saveBlob([buf], "." + ext.toLowerCase(), suffix);
   }
 
-  primaryBtn.onclick = async () => {
+  primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
+    const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
     panel._r = true;
     primaryBtn.disabled = true;
+    primaryBtn.style.opacity = "1"; // disabled 기본 흐림으로 "받는 중…"이 옅어지지 않게
     primaryBtn.textContent = "받는 중…";
     cancelBtn.hidden = false;
     pauseBtn.hidden = false;
     subRow.style.display = "flex";
+    if (keyboardStart) pauseBtn.focus(); // 포커스를 잃지 않게 일시정지로 이동 (마우스·자동 시작은 건드리지 않음)
     closeBtn.style.display = "none";
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
-    rows.forEach((r) => (r.disabled = true));
+    pauseBtn.setAttribute("aria-pressed", "false");
+    rows.forEach((r) => { r.disabled = true; r.style.opacity = ".55"; }); // 비활성 상태가 보이게
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
     if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
-    setStatus("준비 중…", 0);
+    setStatus("준비 중…", 0, true);
     armIdle();
     let wakeLock = null;
     try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+    const onVis = async () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
+      if (doc.visibilityState === "visible" && panel._r)
+        try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+    };
+    doc.addEventListener("visibilitychange", onVis);
 
     // 무음 오디오 재생으로 페이지가 얼지 않게 유지 (백그라운드 꼼수)
-    let keepAlive = null;
+    let keepAlive = null, keepAliveUrl = null, prevMetadata = null, metadataSet = false;
     try {
       const sr = 8000, secs = 2;
       const buf = new Int16Array(sr * secs);
@@ -755,19 +846,27 @@
       wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
       wstr(36, "data"); wav.setUint32(40, buf.length * 2, true);
       buf.forEach((v, i) => wav.setInt16(44 + i * 2, v, true));
-      keepAlive = new Audio(URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" })));
+      keepAliveUrl = URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" }));
+      keepAlive = new Audio(keepAliveUrl);
       keepAlive.loop = true;
       keepAlive.volume = 0.01;
       await keepAlive.play();
-      if ("mediaSession" in navigator)
+      if ("mediaSession" in navigator) {
+        prevMetadata = navigator.mediaSession.metadata;
         navigator.mediaSession.metadata = new MediaMetadata({ title: "다운로드 중", artist: title });
+        metadataSet = true;
+      }
     } catch { keepAlive = null; }
     const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
     addEventListener("beforeunload", guard);
     panel._cleanup = () => {
+      doc.removeEventListener("visibilitychange", onVis);
       removeEventListener("beforeunload", guard);
       wakeLock?.release().catch(() => {});
       if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; }
+      if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
+      if (metadataSet && "mediaSession" in navigator)
+        navigator.mediaSession.metadata = prevMetadata; // 사이트 원래 값 복원
     };
     try {
       const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
@@ -786,10 +885,11 @@
       }));
       expand();
       try {
-        [...selected].forEach((i) => doneHist.add(histKey(list[i].u)));
+        // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
+        [...selected].forEach((i) => { const k = histKey(list[i].u); doneHist.delete(k); doneHist.add(k); });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
-      setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1);
+      setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
     } catch (err) {
       expand();
       const ERRMSG = {
@@ -806,21 +906,33 @@
         bad: "플레이리스트 형식이 아니에요",
         no: "받을 수 있는 영상을 못 찾았어요",
         DRM: "DRM이 걸린 영상이라 받을 수 없어요",
+        enc: "지원하지 않는 암호화 방식이라 받을 수 없어요",
+        insecure: "보안 연결(https)이 아니어서 암호화된 영상을 풀 수 없어요",
       };
-      setStatus(err.message === "stop" ? "취소했어요"
-        : "실패: " + (ERRMSG[err.message] || err.message), null);
+      const msg = (err && err.message) || "";
+      const safeMsg = msg.replace(/https?:\/\/\S+/gi, "[주소]").slice(0, 120); // 원문에 서명 URL·긴 내용이 있어도 패널에 그대로 노출하지 않음
+      setStatus(msg === "stop" ? "취소했어요"
+        : "실패: " + (ERRMSG[msg]
+          || (/^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
+            : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
     } finally {
+      clearTimeout(idleTimer); // 접힘 타이머가 종료 뒤까지 남지 않게 명시 정리
       panel._cleanup?.();
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
       controller = null;
-      primaryBtn.disabled = false;
-      primaryBtn.textContent = "다운로드";
+      primaryBtn.disabled = !selected.size;
+      primaryBtn.style.opacity = selected.size ? "1" : ".45";
+      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
+      // 숨겨지는 버튼에 포커스가 있으면 닫기 버튼으로 옮겨 포커스를 잃지 않게 (숨긴 뒤엔 activeElement가 초기화됨)
+      const focusLost = miniFocused || root.activeElement === pauseBtn || root.activeElement === cancelBtn;
+      miniFocused = false;
       cancelBtn.hidden = true;
       pauseBtn.hidden = true;
       subRow.style.display = "none";
       closeBtn.style.display = "";
-      rows.forEach((r) => (r.disabled = false));
+      if (focusLost) closeBtn.focus();
+      rows.forEach((r) => { r.disabled = false; r.style.opacity = ""; });
     }
   };
   if (list.length === 1 && !doneHist.has(histKey(list[0].u))) primaryBtn.click(); // 후보 1개면 바로 시작 (받은 건 제외)
