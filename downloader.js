@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v19";
+  const VER = "v20";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -719,10 +719,10 @@
                   postMessage({ type: "part", idx, buf }, [buf]);
                   break;
                 } catch (err) {
-                  if (aborted || attempt >= 4) throw err;
+                  if (aborted || attempt >= 8) throw err;
                   lastErr = performance.now();
                   limit = Math.max(3, Math.floor(limit / 2));
-                  await sleep(1000 * (attempt + 1));
+                  await sleep(Math.min(15000, 1000 * 2 ** attempt) + Math.random() * 500);
                 }
               }
             } finally {
@@ -861,10 +861,10 @@
                 parts[idx] = new Blob([buf]);
                 break;
               } catch (err) {
-                if (ctrl.signal.aborted || attempt >= 4) throw err;
+                if (ctrl.signal.aborted || attempt >= 8) throw err;
                 lastErr = performance.now();
                 limit = Math.max(3, Math.floor(limit / 2));
-                await sleep(1000 * (attempt + 1));
+                await sleep(Math.min(15000, 1000 * 2 ** attempt) + Math.random() * 500);
               }
             }
           } finally {
