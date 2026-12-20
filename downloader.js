@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.11-dev";
+  const VER = "1.1.12-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -417,15 +417,15 @@
   // 접힘/펼침: 높이만 줄이면 내용이 순간 교체돼 스냅처럼 보인다.
   // 그래서 옛 내용과 미니 알약을 겹쳐 크로스페이드하면서 높이를 ease-in-out으로 잇는다.
   let morphing = false;
-  const morphTo = (to, fadeOut, fadeIn, done) => {
+  const morphTo = (to, fadeOut, fadeIn, done, dir = 1) => { // dir 1=축소, -1=확대 (이동 방향 반대)
     const from = panel.offsetHeight;
     if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { done(); return; }
     morphing = true;
     panel.style.height = from + "px";
     panel.style.overflow = "hidden";
     card.style.height = "100%"; // 유리 배경이 패널 높이를 채워야 축소가 눈에 보임
-    fadeOut.forEach((e) => e.animate([{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: "translateY(-6px)" }], { duration: 200, easing: "ease-out", fill: "forwards" }));
-    fadeIn.forEach((e) => e.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }], { duration: 260, delay: 90, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" }));
+    fadeOut.forEach((e) => e.animate([{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: `translateY(${-6 * dir}px)` }], { duration: 200, easing: "ease-out", fill: "forwards" }));
+    fadeIn.forEach((e) => e.animate([{ opacity: 0, transform: `translateY(${6 * dir}px)` }, { opacity: 1, transform: "translateY(0)" }], { duration: 260, delay: 90, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" }));
     const a = panel.animate([{ height: from + "px" }, { height: to + "px" }],
       { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" }); // iOS 스프링에 가까운 감속 곡선
     const finish = () => {
@@ -442,16 +442,17 @@
     if (root.activeElement === mini) miniFocused = true;
     const old = [head, listEl, progEl, actions];
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
+    progEl.hidden = false; progEl.style.opacity = "1"; // 진행 바는 확대 중에도 사라지지 않게
     card.style.padding = "20px";
     panel.style.opacity = "1";
     mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "4px";
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
-    morphTo(to, [mini], old, () => {
+    morphTo(to, [mini], old.filter((e) => e !== progEl), () => {
       mini.style.display = "none";
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
       card.style.position = "";
-    });
+    }, -1);
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
@@ -462,7 +463,7 @@
     if (root.activeElement && root.activeElement !== mini) mini.focus();
     panel.style.opacity = ".92";
     const to = mini.offsetHeight + 8; // 미니 높이 + 카드 위아래 패딩(4+4)
-    morphTo(to, old, [mini], () => {
+    morphTo(to, old.filter((e) => e !== progEl), [mini], () => {
       old.forEach((e) => (e.style.display = "none"));
       card.style.padding = "4px 12px";
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
