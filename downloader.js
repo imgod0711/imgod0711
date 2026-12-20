@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.14-dev";
+  const VER = "1.1.15-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -441,18 +441,38 @@
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
     const old = [head, listEl, progEl, actions];
+    const from = panel.offsetHeight;
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
-    progEl.hidden = false; progEl.style.opacity = "1"; // 진행 바는 확대 중에도 사라지지 않게
+    progEl.hidden = false; progEl.style.opacity = "1";
     card.style.padding = "20px";
     panel.style.opacity = "1";
     mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "4px";
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
-    morphTo(to, [mini], old.filter((e) => e !== progEl), () => {
+    const done = () => {
       mini.style.display = "none";
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
-      card.style.position = "";
-    }, -1);
+      card.style.position = ""; card.style.transform = ""; card.style.transformOrigin = "";
+      panel.style.height = ""; panel.style.overflow = "";
+      morphing = false;
+    };
+    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !card.animate) { done(); return; }
+    morphing = true;
+    panel.style.height = to + "px";
+    panel.style.overflow = "hidden";
+    card.style.transformOrigin = "top center";
+    mini.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: "ease-out", fill: "forwards" });
+    old.filter((e) => e !== progEl).forEach((e) =>
+      e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: 80, easing: "ease-out", fill: "backwards" }));
+    const a = card.animate(
+      [{ transform: `scaleY(${from / to})` }, { transform: "scaleY(1)" }],
+      { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" }); // 축소와 같은 스프링 곡선, transform이라 프레임이 안 밀림
+    const finish = () => {
+      [...old, mini].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel()));
+      done();
+    };
+    a.onfinish = finish;
+    a.oncancel = finish;
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
@@ -530,7 +550,7 @@
       barTrack.removeAttribute("aria-valuenow"); // 전체 크기를 모르는 FILE 등은 0%로 고정하지 않고 불확정 진행으로 알림
     }
     // 비율을 모르면 바가 좌우로 오가는 불확정 애니메이션 (움직임 줄이기면 생략)
-    if (frac == null && panel._r && !barAnim && barEl.animate &&
+    if (frac == null && !say && panel._r && !barAnim && barEl.animate &&
         !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       barEl.style.width = "40%";
       barAnim = barEl.animate(
