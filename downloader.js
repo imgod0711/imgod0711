@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.38-dev";
+  const VER = "1.1.0";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -21,6 +21,18 @@
   const panelMaxW = "calc(100% - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))";
   const panelW = `min(560px,${panelMaxW})`;
   const panelLeft = "calc(50% + (env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)) / 2)";
+  const dark = (() => {
+    // 사이트 배경 밝기를 먼저 보고, 투명하면 시스템 설정을 따른다
+    for (const node of [doc.body, doc.documentElement]) {
+      if (!node) continue;
+      const m = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
+      if (!m || m.length < 3) continue;
+      const [r, g, b, a = 1] = m.map(Number);
+      if (a === 0) continue;
+      return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+    }
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  })();
 
   // ================= 비디오 후보 찾기 =================
   const cand = new Map(); // url -> {u,type,score}
@@ -109,23 +121,26 @@
     searching._r = true; // 탐색 중 재실행하면 패널이 중복으로 쌓이지 않게
     searching.style.cssText =
       "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
-      "z-index:2147483647;background:rgba(28,28,30," + bgAlpha + ");color:#f5f5f7;border-radius:16px;" +
+      "z-index:2147483647;background:" + (dark ? "rgba(28,28,30," : "rgba(250,250,252,") + bgAlpha + ");color:" + (dark ? "#f5f5f7" : "#1c1c1e") + ";border-radius:16px;cursor:pointer;" +
       "-webkit-backdrop-filter:" + panelBlur + ";backdrop-filter:" + panelBlur + ";" + // 본 패널과 같은 유리 재질 (투명도 줄이기 설정도 함께 따름)
       "padding:14px 18px;font:15px system-ui,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;box-shadow:0 12px 40px rgba(0,0,0,.28);" +
       "max-width:calc(100% - 24px);box-sizing:border-box;text-align:center";
     searching.style.maxWidth = panelMaxW;
     searching.style.left = panelLeft;
-    searching.style.colorScheme = "dark"; // 항상 어두운 패널이라 스크롤바 등 시스템 렌더링도 어둡게
+    searching.style.colorScheme = dark ? "dark" : "light"; // 본 패널과 같은 사이트 테마
     searching.lang = "ko"; // 페이지 언어와 달라도 한국어 UI로 읽히게
     searching.setAttribute("role", "status"); // 스크린리더에도 탐색 중임을 알림
     doc.documentElement.append(searching);
-    searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요"; // DOM에 붙인 뒤 텍스트를 넣어야 라이브 영역으로 읽히는 기기가 있음
+    searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요 · 눌러서 취소"; // DOM에 붙인 뒤 텍스트를 넣어야 라이브 영역으로 읽히는 기기가 있음
+    let cancelled = false;
+    searching.onclick = () => { cancelled = true; searching.remove(); };
     const deadline = Date.now() + 8000;
-    while (!cand.size && Date.now() < deadline) {
+    while (!cand.size && !cancelled && Date.now() < deadline) {
       await sleep(500);
-      collect();
+      if (!cancelled) collect();
     }
     searching.remove();
+    if (cancelled) return;
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
   const nonAd = allCands.filter((c) => !c.ad);
@@ -230,18 +245,6 @@
   // ================= UI (HIG) =================
   // 사이트 CSS 간섭과 CSP(style-src)가 인라인 <style>을 막는 경우를 피하려고
   // 섀도우 DOM + CSSOM(style 속성 직접 설정)으로만 스타일링한다.
-  const dark = (() => {
-    // 사이트 배경 밝기를 먼저 보고, 투명하면 시스템 설정을 따른다
-    for (const node of [doc.body, doc.documentElement]) {
-      if (!node) continue;
-      const m = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
-      if (!m || m.length < 3) continue;
-      const [r, g, b, a = 1] = m.map(Number);
-      if (a === 0) continue;
-      return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
-    }
-    return matchMedia("(prefers-color-scheme: dark)").matches;
-  })();
   const C = dark
     ? { text: "#f5f5f7", sub: moreContrast ? "#d1d1d6" : "#98989f", bg: `rgba(28,28,30,${bgAlpha})`, border: `rgba(255,255,255,${moreContrast ? ".35" : ".14"})`,
         row: "rgba(120,120,128,.20)", accent: "#0a84ff", accentBg: "rgba(10,132,255,.22)",
@@ -292,7 +295,7 @@
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:8px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
   listEl.setAttribute("role", "group"); // 다중 선택 체크박스 묶음 (radiogroup 아님)
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
@@ -474,7 +477,7 @@
   addEventListener("keydown", onKey, true);
 
   // 미디어 바: 무음 오디오가 만드는 미디어 세션 표시를 진행 상태로 바꾼다 (알림 권한 불필요).
-  let mediaOn = false, lastMedia = 0;
+  let mediaOn = false, lastMedia = 0, barAnim = null;
   const mediaBar = (txt, frac, force) => {
     if (!mediaOn || !("mediaSession" in navigator)) return;
     const now = Date.now();
@@ -508,6 +511,16 @@
       barTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
     } else {
       barTrack.removeAttribute("aria-valuenow"); // 전체 크기를 모르는 FILE 등은 0%로 고정하지 않고 불확정 진행으로 알림
+    }
+    // 비율을 모르면 바가 좌우로 오가는 불확정 애니메이션 (움직임 줄이기면 생략)
+    if (frac == null && panel._r && !barAnim && barEl.animate &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      barEl.style.width = "40%";
+      barAnim = barEl.animate(
+        [{ transform: "translateX(-100%)" }, { transform: "translateX(250%)" }],
+        { duration: 1200, iterations: Infinity, easing: "ease-in-out" });
+    } else if ((frac != null || !panel._r) && barAnim) {
+      barAnim.cancel(); barAnim = null; barEl.style.transform = "";
     }
   };
   let controller = null;
@@ -963,6 +976,7 @@
       panel._cleanup?.();
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
+      if (barAnim) { barAnim.cancel(); barAnim = null; barEl.style.transform = ""; } // 실패·취소 시 불확정 애니메이션 정리
       controller = null;
       primaryBtn.disabled = !selected.size;
       primaryBtn.style.opacity = selected.size ? "1" : ".45";
