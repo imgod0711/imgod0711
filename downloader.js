@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.13";
+  const VER = "0.3.14";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -246,9 +246,9 @@
     "margin:0;padding:0;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
   const root = panel.attachShadow({ mode: "open" });
   const card = el("div",
-    "box-sizing:border-box;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
+    "box-sizing:border-box;direction:ltr;text-align:left;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
     `color:${C.text};background:${C.bg};-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);` +
-    `border:.5px solid ${C.border};border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:16px`);
+    `border:.5px solid ${C.border};border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:20px`);
   root.append(card);
 
   const head = el("div", "display:flex;gap:12px;align-items:flex-start;box-sizing:border-box");
@@ -267,7 +267,7 @@
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:14px;max-height:38vh;overflow:auto;box-sizing:border-box");
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px;max-height:38vh;overflow:auto;box-sizing:border-box");
   listEl.setAttribute("role", "radiogroup");
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
@@ -340,7 +340,7 @@
   progEl.append(barTrack, statusEl);
   card.append(progEl);
 
-  const actions = el("div", "display:flex;gap:18px;margin-top:20px;box-sizing:border-box");
+  const actions = el("div", "display:flex;gap:24px;margin-top:24px;box-sizing:border-box");
   const primaryBtn = el("button",
     `flex:1;width:100%;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
