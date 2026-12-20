@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.3";
+  const VER = "0.3.4";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -260,7 +260,7 @@
     list.length ? `후보 ${list.length}개 · ${VER}` : `동영상을 찾지 못했어요 · ${VER}`);
    titleBox.append(ttl, sub);
   const closeBtn = el("button",
-    `width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:rgba(120,120,128,.16);color:${C.sub};font-size:15px;flex:none;box-sizing:border-box;padding:0`,
+    `width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:rgba(120,120,128,.16);color:${C.sub};font-size:15px;flex:none;margin-left:auto;box-sizing:border-box;padding:0`,
     "✕");
   closeBtn.setAttribute("aria-label", "닫기");
   head.append(titleBox, closeBtn);
