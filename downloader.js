@@ -77,43 +77,78 @@
   t.documentElement.append(f);
   const d = f.children[0];
   const h = (t) => (d.textContent = t);
-  h(p + "\n[v4]");
+  h(p + "\n[v5]");
   const y = [...f.getElementsByTagName("button")];
   const g = y[y.length - 1];
   let E;
 
   // --- fetch (타임아웃/재시도) ---
+  // 전체 시간 제한 대신 "12초간 데이터가 안 오면" 끊고 재시도한다.
+  // (큰 세그먼트가 느린 연결에서 20초를 넘겨 매번 타임아웃나는 문제 방지)
   async function b(t, e, n, o = 0, a) {
-    const s = AbortSignal.timeout(2e4);
+    const inner = new AbortController();
+    let stall;
+    const arm = () => {
+      clearTimeout(stall);
+      stall = setTimeout(() => inner.abort(), 12000);
+    };
+    arm();
     try {
       const res = await fetch(t, {
-        signal: AbortSignal.any([e.signal, s]),
+        signal: AbortSignal.any([e.signal, inner.signal]),
         headers: a ? { Range: "bytes=" + a.join("-") } : void 0,
       });
+      arm();
       if (!res.ok) {
-        // 동시 다운로드 수를 늘린 만큼 429/5xx는 잠깐 쉬고 재시도
+        clearTimeout(stall);
         if ([429, 500, 502, 503, 504].includes(res.status) && o < 3) {
           await new Promise((r) => setTimeout(r, 500 * (o + 1) + Math.random() * 500));
           return b(t, e, n, o + 1, a);
         }
         r(res.status);
       }
-      return await n(res);
+      const out = await n(res, arm);
+      clearTimeout(stall);
+      return out;
     } catch (c) {
+      clearTimeout(stall);
       if (e.signal.aborted) r("stop");
-      if ((s.aborted || "TypeError" == c.name) && o < 3) {
+      if ((inner.signal.aborted || "TypeError" == c.name) && o < 3) {
         await new Promise((r) => setTimeout(r, 700 * (o + 1)));
         return b(t, e, n, o + 1, a);
       }
-      r(s.aborted ? "time" : "TypeError" == c.name ? "CORS" : c.message);
+      r(inner.signal.aborted ? "time" : "TypeError" == c.name ? "CORS" : c.message);
     }
   }
   g.onclick = () => E && E.abort();
 
-  const w = (t, e, n) =>
-    b(t, e, async (t) => {
-      const e = await t.arrayBuffer();
-      return n && 200 == t.status ? e.slice(n[0], n[1] + 1) : e;
+  const w = (t, e, n, onB) =>
+    b(t, e, async (res, arm) => {
+      if (!res.body) {
+        const buf = await res.arrayBuffer();
+        onB && onB(buf.byteLength);
+        return n && 200 == res.status ? buf.slice(n[0], n[1] + 1) : buf;
+      }
+      const reader = res.body.getReader();
+      const chunks = [];
+      let len = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          arm();
+          chunks.push(value);
+          len += value.byteLength;
+          onB && onB(value.byteLength);
+        }
+      } catch (err) {
+        onB && onB(-len);
+        throw err;
+      }
+      const out = new Uint8Array(len);
+      let off = 0;
+      for (const ch of chunks) { out.set(ch, off); off += ch.byteLength; }
+      return n && 200 == res.status ? out.buffer.slice(n[0], n[1] + 1) : out.buffer;
     }, 0, n);
   const A = (t, e) => {
     const n = RegExp(e + '="([^"]+)"|' + e + "=([^,]+)").exec(t);
@@ -169,22 +204,24 @@
       a.push(t);
     }
     let i = 0, u = 0, bytes = 0, shown = 0;
-    const t0 = performance.now();
+    const samples = [];
     const prog = () => {
       const now = performance.now();
       if (now - shown < 150 && u < a.length) return; // 화면 갱신은 초당 ~6회로 제한
       shown = now;
-      const mb = bytes / 1048576;
-      const sec = (now - t0) / 1000;
-      h(p + "\n" + u + "/" + a.length + " · " + mb.toFixed(1) + "MB · " +
-        (sec > 0 ? (mb / sec).toFixed(1) : "0") + "MB/s");
+      samples.push([now, bytes]);
+      while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
+      const [tOld, bOld] = samples[0];
+      const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
+      h(p + "\n" + u + "/" + a.length + " · " + (bytes / 1048576).toFixed(1) +
+        "MB · " + speed.toFixed(1) + "MB/s");
     };
     try {
       await Promise.all(Array.from({ length: 6 }, async () => {
         for (; i < a.length;) {
           const t = i++;
           const e = a[t];
-          let o = await w(e.u, n, e.r);
+          let o = await w(e.u, n, e.r, (d) => { bytes += d; prog(); });
           if (e.k) {
             const t = new Uint8Array(16);
             (e.v ? e.v.replace(/^0x/i, "") : e.n.toString(16))
@@ -198,7 +235,6 @@
             );
           }
           s[t] = o;
-          bytes += o.byteLength;
           u++;
           prog();
         }
