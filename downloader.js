@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v11";
+  const VER = "v12";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -366,7 +366,8 @@
       if (!res.ok) {
         clearTimeout(stall);
         if ([429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
-          await sleep(500 * (attempt + 1) + Math.random() * 500);
+          const ra = +res.headers.get("retry-after");
+          await sleep(ra > 0 ? Math.min(ra, 30) * 1000 : 500 * (attempt + 1) + Math.random() * 500);
           return fetchRetry(url, ctrl, handler, attempt + 1, range);
         }
         fail(res.status);
@@ -428,6 +429,11 @@
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
     const is = (line, tag) => line.startsWith("#EXT-X-" + tag);
     if (text.includes("#EXT-X-STREAM-INF")) {
+      let audioUrl = null;
+      for (const line of lines) {
+        if (is(line, "MEDIA:") && attr(line, "TYPE") === "AUDIO" && attr(line, "URI"))
+          audioUrl = abs(attr(line, "URI"), url);
+      }
       let best = null, bestBw = -1;
       lines.forEach((line, idx) => {
         if (!is(line, "STREAM-INF")) return;
@@ -439,14 +445,22 @@
         }
       });
       if (!best) fail("no");
-      return parsePlaylist(best, ctrl);
+      const v = await parsePlaylist(best, ctrl);
+      if (audioUrl && !v.audio) {
+        try { v.audio = (await parsePlaylist(audioUrl, ctrl)).segs; } catch {}
+      }
+      return v;
     }
     let keyUrl = null, keyIv = null, mapUrl = null, mapRange = null, seq = 0;
+    let segRange = null, prevEnd = 0;
     const segs = [];
     for (const line of lines) {
       if (!line.startsWith("#")) {
-        segs.push({ u: abs(line, url), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange });
+        segs.push({ u: abs(line, url), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: segRange });
+        if (segRange) prevEnd = segRange[1] + 1;
+        segRange = null;
       } else if (is(line, "MEDIA-SEQUENCE:")) seq = +line.split(":")[1] || 0;
+      else if (line.startsWith("#EXT-X-BYTERANGE:")) segRange = parseRange(line.split(":")[1], prevEnd);
       else if (is(line, "MAP:")) {
         mapUrl = abs(attr(line, "URI"), url);
         const br = attr(line, "BYTERANGE");
@@ -459,7 +473,7 @@
       }
     }
     if (!segs.length) fail("no");
-    return segs;
+    return { segs, audio: null };
   }
 
   const saveBlob = (parts, ext, suffix = "") => {
@@ -473,7 +487,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
 
-  async function downloadHls(segs, ctrl) {
+  async function downloadHls(segs, ctrl, suffix = "") {
     const tasks = [], parts = [], keyCache = {};
     let lastMap = null;
     for (const seg of segs) {
@@ -516,6 +530,9 @@
             for (let attempt = 0; ; attempt++) {
               try {
                 let buf = await fetchBuf(seg.u, ctrl, seg.r, (d) => { bytes += d; prog(); });
+                if (!buf.byteLength) fail("empty");
+                const head4 = new TextDecoder().decode(buf.slice(0, 4)).toLowerCase();
+                if (head4.startsWith("<!do") || head4.startsWith("<htm")) fail("html");
                 if (seg.k) {
                   const iv = new Uint8Array(16);
                   (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
@@ -524,7 +541,8 @@
                   buf = await crypto.subtle.decrypt(
                     { name: "AES-CBC", iv },
                     await (keyCache[seg.k] ||= fetchBuf(seg.k, ctrl).then((k) =>
-                      crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))),
+                      crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))
+                      .catch((e) => { delete keyCache[seg.k]; throw e; })),
                     buf
                   );
                 }
@@ -553,7 +571,7 @@
     if (ctrl.signal.aborted) fail("stop");
     const first = segs[0];
     const ext = "." + (first.m || /\.(m4s|mp4)/i.test(first.u) ? "mp4" : "ts");
-    saveBlob(parts, ext);
+    saveBlob(parts, ext, suffix);
   }
 
   async function downloadFile(candItem, ctrl) {
@@ -584,11 +602,20 @@
     controller = new AbortController();
     setStatus("준비 중…", 0);
     armIdle();
+    let wakeLock = null;
+    try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+    const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
+    addEventListener("beforeunload", guard);
+    panel._cleanup = () => {
+      removeEventListener("beforeunload", guard);
+      wakeLock?.release().catch(() => {});
+    };
     try {
       const item = list[selected];
       if (item.type === "HLS") {
-        const segs = await parsePlaylist(item.u, controller);
+        const { segs, audio } = await parsePlaylist(item.u, controller);
         await downloadHls(segs, controller);
+        if (audio) await downloadHls(audio, controller, "_a");
       } else {
         await downloadFile(item, controller);
       }
@@ -599,6 +626,7 @@
       expand();
       setStatus(err.message === "stop" ? "취소했어요" : "실패: " + err.message, null);
     } finally {
+      panel._cleanup?.();
       panel._r = false;
       controller = null;
       primaryBtn.disabled = false;
