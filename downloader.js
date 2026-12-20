@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.0";
+  const VER = "1.0.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -611,8 +611,8 @@
     savedBytes += parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
     const a = doc.createElement("a");
     a.href = URL.createObjectURL(new Blob(parts));
-    a.download = location.hostname.replace(/^www\./, "") + "_" +
-      (title.replace(/[\\/:*?"<>|]/g, "").trim() || "video") + suffix + ext;
+    a.download = (location.hostname.replace(/^www\./, "") + "_" +
+      (title.replace(/[\\/:*?"<>|]/g, "").trim() || "video")).slice(0, 120) + suffix + ext;
     doc.body.append(a);
     a.click();
     a.remove();
