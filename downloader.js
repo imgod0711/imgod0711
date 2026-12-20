@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v7";
+  const VER = "v8";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -180,13 +180,16 @@
   panel.setAttribute("aria-label", "동영상 다운로드");
   panel.innerHTML = `
 <style>
-#_v{position:fixed!important;top:12px;left:12px;right:12px;max-width:560px;margin:0 auto;z-index:2147483647;
+#_v,#_v *{box-sizing:border-box}
+#_v{position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+ width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;
+ margin:0;z-index:2147483647;
  font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#1c1c1e;
  background:rgba(250,250,252,.82);-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);
  border:.5px solid rgba(60,60,67,.18);border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:16px}
 #_v .head{display:flex;gap:12px;align-items:flex-start}
 #_v .titles{flex:1;min-width:0}
-#_v .ttl{font-size:17px;font-weight:600;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#_v .ttl{font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
 #_v .sub{font-size:13px;color:#6e6e73;margin-top:2px}
 #_v button{font:inherit;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
 #_v .close{width:32px;height:32px;border-radius:50%;background:rgba(120,120,128,.16);color:#6e6e73;font-size:15px;flex:none}
@@ -204,7 +207,7 @@
 #_v .bar i{display:block;height:100%;width:0;background:#007aff;border-radius:3px;transition:width .25s ease}
 #_v .status{font-size:13px;color:#6e6e73;margin-top:8px;font-variant-numeric:tabular-nums}
 #_v .actions{display:flex;gap:10px;margin-top:16px}
-#_v .primary{flex:1;min-height:48px;border-radius:14px;background:#007aff;color:#fff;font-size:16px;font-weight:600}
+#_v .primary{flex:1;min-width:0;min-height:48px;border-radius:14px;background:#007aff;color:#fff;font-size:16px;font-weight:600}
 #_v .primary:disabled{opacity:.45}
 #_v .cancel{min-height:48px;padding:0 20px;border-radius:14px;background:rgba(255,59,48,.12);color:#ff3b30;font-weight:600}
 #_v .empty{font-size:15px;color:#6e6e73;padding:12px 2px}
