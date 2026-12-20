@@ -21,15 +21,18 @@
     /\.m3u8\b/i.test(n) && (a.get(n) || 0) < e && a.set(n, e);
   };
   try {
-    performance.getEntriesByType("resource").slice(-9).forEach((t, e) => s(t.name, 50 + e));
+    const res = performance.getEntriesByType("resource");
+    res.forEach((t, e) => s(t.name, 50 + e / res.length));
   } catch {}
-  try {
-    (t.documentElement.innerHTML
-      .replace(/&amp;/g, "&")
-      .replace(/\\\//g, "/")
-      .match(/[^\s"'<>\\]+?\.m3u8(\?[^\s"'<>\\]*)?/gi) || []
-    ).forEach((t) => s(t, 45));
-  } catch {}
+  // 전체 innerHTML 직렬화는 느리므로, 후보가 없을 때만 스캔한다.
+  if (!a.size) {
+    const scan = (txt) =>
+      (txt.replace(/&amp;/g, "&").replace(/\\\//g, "/")
+        .match(/[^\s"'<>\\]+?\.m3u8(\?[^\s"'<>\\]*)?/gi) || []
+      ).forEach((t) => s(t, 45));
+    try { t.querySelectorAll("script").forEach((el) => scan(el.textContent)); } catch {}
+    if (!a.size) try { scan(t.documentElement.innerHTML); } catch {}
+  }
   const c = [...a].sort((t, e) => e[1] - t[1]).slice(0, 9).map((t) => t[0]);
 
   // --- 제목 추출 (점수제) ---
@@ -48,7 +51,7 @@
   const u = t.querySelector("video");
   u && i(u.getAttribute("aria-label"), 88, "video");
   t.querySelectorAll("h1").forEach((t) => i(t.textContent, 78, "h1"));
-  t.querySelectorAll("div,p,span").forEach((t) => {
+  [...t.querySelectorAll("div,p,span")].slice(0, 4000).forEach((t) => {
     const e = [...t.childNodes].filter((t) => 3 == t.nodeType).map((t) => t.textContent).join(" ").trim();
     if (e.length < 4) return;
     let n = 80;
@@ -83,11 +86,20 @@
   async function b(t, e, n, o = 0, a) {
     const s = AbortSignal.timeout(2e4);
     try {
-      const o = await fetch(t, {
+      const res = await fetch(t, {
         signal: AbortSignal.any([e.signal, s]),
+        priority: "high",
         headers: a ? { Range: "bytes=" + a.join("-") } : void 0,
       });
-      return o.ok || r(o.status), await n(o);
+      if (!res.ok) {
+        // 동시 다운로드 수를 늘린 만큼 429/5xx는 잠깐 쉬고 재시도
+        if ([429, 500, 502, 503, 504].includes(res.status) && o < 3) {
+          await new Promise((r) => setTimeout(r, 500 * (o + 1) + Math.random() * 500));
+          return b(t, e, n, o + 1, a);
+        }
+        r(res.status);
+      }
+      return await n(res);
     } catch (c) {
       if (e.signal.aborted && r("stop"), (s.aborted || "TypeError" == c.name) && o < 2)
         return b(t, e, n, o + 1, a);
@@ -154,9 +166,19 @@
       t.m && e != l && (a.push({ u: t.m, r: t.mr }), (l = e));
       a.push(t);
     }
-    let i = 0, u = 0;
+    let i = 0, u = 0, bytes = 0, shown = 0;
+    const t0 = performance.now();
+    const prog = () => {
+      const now = performance.now();
+      if (now - shown < 150 && u < a.length) return; // 화면 갱신은 초당 ~6회로 제한
+      shown = now;
+      const mb = bytes / 1048576;
+      const sec = (now - t0) / 1000;
+      h(p + "\n" + u + "/" + a.length + " · " + mb.toFixed(1) + "MB · " +
+        (sec > 0 ? (mb / sec).toFixed(1) : "0") + "MB/s");
+    };
     try {
-      await Promise.all([0, 1, 2, 3].map(async () => {
+      await Promise.all(Array.from({ length: 12 }, async () => {
         for (; i < a.length;) {
           const t = i++;
           const e = a[t];
@@ -173,8 +195,10 @@
               o
             );
           }
-          s[t] = new Blob([o]);
-          h(p + "\n" + ++u + "/" + a.length);
+          s[t] = o;
+          bytes += o.byteLength;
+          u++;
+          prog();
         }
       }));
     } catch (t) {
