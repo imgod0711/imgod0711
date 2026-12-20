@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v28";
+  const VER = "v29";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -93,7 +93,14 @@
     }
   };
   collect();
-  if (!cand.size) { await sleep(1200); collect(); } // 늦게 붙는 플레이어 대기
+  if (!cand.size) {
+    // 재생이 시작되거나 플레이어가 늦게 붙으면 자동 감지 (최대 8초)
+    const deadline = Date.now() + 8000;
+    while (!cand.size && Date.now() < deadline) {
+      await sleep(500);
+      collect();
+    }
+  }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
   const nonAd = allCands.filter((c) => !c.ad);
   const list = (nonAd.length ? nonAd : allCands).slice(0, 9); // 광고 후보 숨김 (전부 광고면 유지)
