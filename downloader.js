@@ -881,6 +881,8 @@
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
     if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
+    barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
+    barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
     let wakeLock = null;
     navigator.wakeLock?.request("screen").then((w) => { if (panel._r) wakeLock = w; else w.release().catch(() => {}); }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
