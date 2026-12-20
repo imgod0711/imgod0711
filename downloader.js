@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.10-dev";
+  const VER = "1.1.11-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -567,8 +567,15 @@
       return await handler(res);
     } catch (err) {
       if (ctrl.signal.aborted) fail("stop");
-      if ((timeout?.aborted || err.name === "TypeError") && attempt < 2)
+      // 연결이 끊겨도 웬만하면 중지하지 않는다: 타임아웃·네트워크 오류·429·5xx는
+      // 간격을 늘려가며 최대 8번까지 재시도 (403·404 같은 확정 오류는 바로 실패)
+      const retryable = timeout?.aborted || err.name === "TypeError" ||
+        /^(408|429|5\d\d)$/.test(err.message || "");
+      if (retryable && attempt < 8) {
+        await sleep(Math.min(1000 * 2 ** attempt, 15000));
+        if (ctrl.signal.aborted) fail("stop");
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
+      }
       fail(timeout?.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
     }
   }
