@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.5-dev";
+  const VER = "1.1.6-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -414,68 +414,71 @@
   card.append(mini);
   let miniFocused = false;
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
-  let morphAnim = null;
-  const morph = (apply, duration = 340) => {
+  // 접힘/펼침: 높이만 줄이면 내용이 순간 교체돼 스냅처럼 보인다.
+  // 그래서 옛 내용과 미니 알약을 겹쳐 크로스페이드하면서 높이를 ease-in-out으로 잇는다.
+  let morphing = false;
+  const morphTo = (to, fadeOut, fadeIn, done) => {
     const from = panel.offsetHeight;
-    // 높이를 먼저 고정해 두고 내용을 바꿔야, 바뀐 높이가 한 프레임 먼저 그려져 애니메이션이 사라져 보이지 않는다
+    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { done(); return; }
+    morphing = true;
     panel.style.height = from + "px";
     panel.style.overflow = "hidden";
-    card.style.height = "100%"; // 카드(유리 배경)가 패널 높이를 채워야 축소 애니메이션이 눈에 보임 (안 그러면 카드만 먼저 줄어듦)
-    apply();
-    card.style.height = "";
-    const to = Math.min(card.offsetHeight, innerHeight - 24); // 내용 높이가 목표값 (max-height 상한 반영)
-    card.style.height = "100%";
-    const clear = () => { panel.style.height = ""; panel.style.overflow = ""; card.style.height = ""; morphAnim = null; };
-    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { clear(); return; }
-    if (morphAnim) { const prev = morphAnim; morphAnim = null; prev.oncancel = null; prev.cancel(); }
-    morphAnim = panel.animate(
-      [{ height: from + "px" }, { height: to + "px" }],
-      { duration, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
-    morphAnim.onfinish = clear;
-    morphAnim.oncancel = clear;
-    card.animate([{ opacity: .35 }, { opacity: 1 }], { duration, easing: "ease-out" });
+    card.style.height = "100%"; // 유리 배경이 패널 높이를 채워야 축소가 눈에 보임
+    fadeOut.forEach((e) => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-out", fill: "forwards" }));
+    fadeIn.forEach((e) => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 180, easing: "ease-in", fill: "backwards" }));
+    const a = panel.animate([{ height: from + "px" }, { height: to + "px" }],
+      { duration: 500, easing: "ease-in-out" }); // 앞부분에 몰린 곡선은 스냅처럼 보여 대칭 곡선 사용
+    const finish = () => {
+      panel.style.height = ""; panel.style.overflow = ""; card.style.height = "";
+      [...fadeOut, ...fadeIn].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel())); // fill:forwards 잔류 제거
+      morphing = false;
+      done();
+    };
+    a.onfinish = finish;
+    a.oncancel = finish;
   };
   const expand = () => {
-    if (mini.style.display !== "block") return; // 이미 펼쳐져 있으면 애니메이션 없이 그대로
-    if (root.activeElement === mini) miniFocused = true; // 숨겨지면 포커스가 사라져 종료 시 복원용으로 기억
-    morph(() => {
+    if (morphing || mini.style.display !== "block") return;
+    if (root.activeElement === mini) miniFocused = true;
+    const old = [head, listEl, progEl, actions];
+    old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
+    card.style.padding = "20px";
+    panel.style.opacity = "1";
+    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "4px";
+    card.style.position = "relative";
+    const to = Math.min(card.offsetHeight, innerHeight - 24);
+    morphTo(to, [mini], old, () => {
       mini.style.display = "none";
-      head.style.display = "";
-      progEl.style.display = "";
-      listEl.style.display = "flex";
-      actions.style.display = "flex";
-      card.style.padding = "20px";
-      panel.style.width = panelW;
-      panel.style.opacity = "1";
+      mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
+      card.style.position = "";
     });
   };
   const collapse = () => {
-    if (!panel._r || mini.style.display === "block") return;
-    morph(() => {
-      [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
-      mini.style.display = "block";
-      if (root.activeElement && root.activeElement !== mini) mini.focus(); // 숨겨지는 요소에 포커스가 남지 않게
+    if (morphing || !panel._r || mini.style.display === "block") return;
+    const old = [head, listEl, progEl, actions];
+    mini.style.display = "block";
+    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "4px";
+    card.style.position = "relative";
+    if (root.activeElement && root.activeElement !== mini) mini.focus();
+    panel.style.opacity = ".92";
+    const to = mini.offsetHeight + 8; // 미니 높이 + 카드 위아래 패딩(4+4)
+    morphTo(to, old, [mini], () => {
+      old.forEach((e) => (e.style.display = "none"));
       card.style.padding = "4px 12px";
-      panel.style.width = panelW;
-      panel.style.maxWidth = panelMaxW;
-      panel.style.opacity = ".92";
-    }, 650); // 축소는 천천히 (너무 빠르면 순간이동처럼 보임)
+      mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
+      card.style.position = "";
+    });
   };
   mini.onclick = (e) => { expand(); miniFocused = false; if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
   doc.documentElement.append(panel);
-  let scrollTimer = null;
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
       removeEventListener("scroll", onScroll, { capture: true });
       return;
     }
     if (e.composedPath && e.composedPath().includes(panel)) return; // 패널 내부 스크롤 제외
-    if (panel._r) {
-      // 스크롤 중에는 메인 스레드 애니메이션 프레임이 밀려 축소가 순간이동처럼 보인다.
-      // 스크롤이 멈춘 뒤 접어야 애니메이션이 제대로 그려진다.
-      clearTimeout(scrollTimer);
-      scrollTimer = setTimeout(collapse, 150);
-    } else { removeEventListener("scroll", onScroll, { capture: true }); panel.remove(); }
+    if (panel._r) collapse();
+    else { removeEventListener("scroll", onScroll, { capture: true }); panel.remove(); }
   };
   addEventListener("scroll", onScroll, { passive: true, capture: true });
   const onKey = (e) => {
