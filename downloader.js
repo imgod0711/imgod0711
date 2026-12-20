@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.20";
+  const VER = "0.3.21";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -352,7 +352,7 @@
     `flex:1;min-height:48px;padding:0;border-radius:14px;border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
     "일시정지");
   pauseBtn.hidden = true;
-  const subRow = el("div", "display:none;gap:12px;box-sizing:border-box");
+  const subRow = el("div", "display:none;gap:12px;margin-top:12px;box-sizing:border-box");
   subRow.append(pauseBtn, cancelBtn);
   actions.append(primaryBtn, subRow);
   card.append(actions);
