@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.19-dev";
+  const VER = "1.1.20-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -554,7 +554,7 @@
     if (say) announce(txt);
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
     miniPct.textContent = frac != null ? `↓ ${Math.round(frac * 100)}%` : "↓ " + txt.split(" · ")[0];
-    miniDetail.textContent = frac != null ? txt : txt.split(" · ").slice(1).join(" · ");
+    miniDetail.textContent = txt.split(" · ").filter((part) => /MB\/s|남은/.test(part)).join(" · "); // 축소 패널엔 속도·남은 시간만 (잘리지 않게)
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
