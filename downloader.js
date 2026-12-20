@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v8";
+  const VER = "v9";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -174,104 +174,127 @@
   const title = ([...titles.entries()].sort((a, b) => b[1] - a[1])[0] || ["video"])[0];
 
   // ================= UI (HIG) =================
+  // 사이트 CSS 간섭과 CSP(style-src)가 인라인 <style>을 막는 경우를 피하려고
+  // 섀도우 DOM + CSSOM(style 속성 직접 설정)으로만 스타일링한다.
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const C = dark
+    ? { text: "#f5f5f7", sub: "#98989f", bg: "rgba(28,28,30,.88)", border: "rgba(255,255,255,.14)",
+        row: "rgba(120,120,128,.20)", accent: "#0a84ff", accentBg: "rgba(10,132,255,.22)",
+        danger: "#ff453a", dangerBg: "rgba(255,69,58,.16)", track: "rgba(120,120,128,.35)" }
+    : { text: "#1c1c1e", sub: "#6e6e73", bg: "rgba(250,250,252,.88)", border: "rgba(60,60,67,.18)",
+        row: "rgba(120,120,128,.10)", accent: "#007aff", accentBg: "rgba(0,122,255,.14)",
+        danger: "#ff3b30", dangerBg: "rgba(255,59,48,.12)", track: "rgba(120,120,128,.25)" };
+  const el = (tag, css, text) => {
+    const e = doc.createElement(tag);
+    if (css) e.style.cssText = css;
+    if (text != null) e.textContent = text;
+    return e;
+  };
   const panel = doc.createElement("div");
   panel.id = "_v";
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "동영상 다운로드");
-  panel.innerHTML = `
-<style>
-#_v,#_v *{box-sizing:border-box}
-#_v{position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);
- width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;
- margin:0;z-index:2147483647;
- font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#1c1c1e;
- background:rgba(250,250,252,.82);-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);
- border:.5px solid rgba(60,60,67,.18);border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:16px}
-#_v .head{display:flex;gap:12px;align-items:flex-start}
-#_v .titles{flex:1;min-width:0}
-#_v .ttl{font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all}
-#_v .sub{font-size:13px;color:#6e6e73;margin-top:2px}
-#_v button{font:inherit;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
-#_v .close{width:32px;height:32px;border-radius:50%;background:rgba(120,120,128,.16);color:#6e6e73;font-size:15px;flex:none}
-#_v .list{margin:14px 0 4px;display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto}
-#_v .row{display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;
- background:rgba(120,120,128,.10);color:inherit;width:100%}
-#_v .row[aria-checked="true"]{background:rgba(0,122,255,.14);box-shadow:inset 0 0 0 1.5px #007aff}
-#_v .check{width:20px;flex:none;text-align:center;color:#007aff;font-weight:700;visibility:hidden}
-#_v .row[aria-checked="true"] .check{visibility:visible}
-#_v .meta{flex:1;min-width:0}
-#_v .meta b{display:block;font-size:15px;font-weight:600}
-#_v .meta small{display:block;font-size:12px;color:#6e6e73;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#_v .prog{margin-top:14px}
-#_v .bar{height:6px;border-radius:3px;background:rgba(120,120,128,.25);overflow:hidden}
-#_v .bar i{display:block;height:100%;width:0;background:#007aff;border-radius:3px;transition:width .25s ease}
-#_v .status{font-size:13px;color:#6e6e73;margin-top:8px;font-variant-numeric:tabular-nums}
-#_v .actions{display:flex;gap:10px;margin-top:16px}
-#_v .primary{flex:1;min-width:0;min-height:48px;border-radius:14px;background:#007aff;color:#fff;font-size:16px;font-weight:600}
-#_v .primary:disabled{opacity:.45}
-#_v .cancel{min-height:48px;padding:0 20px;border-radius:14px;background:rgba(255,59,48,.12);color:#ff3b30;font-weight:600}
-#_v .empty{font-size:15px;color:#6e6e73;padding:12px 2px}
-@media (prefers-color-scheme:dark){
- #_v{color:#f5f5f7;background:rgba(28,28,30,.82);border-color:rgba(255,255,255,.14)}
- #_v .sub,#_v .meta small,#_v .status,#_v .empty{color:#98989f}
- #_v .row{background:rgba(120,120,128,.20)}
- #_v .row[aria-checked="true"]{background:rgba(10,132,255,.22);box-shadow:inset 0 0 0 1.5px #0a84ff}
- #_v .check{color:#0a84ff}#_v .bar i{background:#0a84ff}
- #_v .primary{background:#0a84ff}#_v .cancel{color:#ff453a;background:rgba(255,69,58,.16)}
-}
-@media (prefers-reduced-motion:reduce){#_v .bar i{transition:none}}
-</style>
-<div class="head">
-  <div class="titles"><div class="ttl"></div><div class="sub"></div></div>
-  <button class="close" aria-label="닫기">✕</button>
-</div>
-<div class="list" role="radiogroup" aria-label="다운로드 후보"></div>
-<div class="prog" hidden>
-  <div class="bar"><i></i></div>
-  <div class="status" aria-live="polite"></div>
-</div>
-<div class="actions">
-  <button class="primary">다운로드</button>
-  <button class="cancel" hidden>취소</button>
-</div>`;
-  doc.documentElement.append(panel);
-  const $ = (sel) => panel.querySelector(sel);
-  $(".ttl").textContent = title;
-  $(".sub").textContent = list.length
-    ? `후보 ${list.length}개 · ${VER}`
-    : `동영상을 찾지 못했어요 · ${VER}`;
-  const listEl = $(".list");
+  panel.style.cssText =
+    "position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+    "width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;" +
+    "margin:0;padding:0;z-index:2147483647;box-sizing:border-box";
+  const root = panel.attachShadow({ mode: "open" });
+  const card = el("div",
+    "box-sizing:border-box;font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
+    `color:${C.text};background:${C.bg};-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);` +
+    `border:.5px solid ${C.border};border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:16px`);
+  root.append(card);
+
+  const head = el("div", "display:flex;gap:12px;align-items:flex-start;box-sizing:border-box");
+  const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
+  const ttl = el("div",
+    "font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all;box-sizing:border-box",
+    title);
+  const sub = el("div", `font-size:13px;color:${C.sub};margin-top:2px;box-sizing:border-box`,
+    list.length ? `후보 ${list.length}개 · ${VER}` : `동영상을 찾지 못했어요 · ${VER}`);
+   titleBox.append(ttl, sub);
+  const closeBtn = el("button",
+    `width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:rgba(120,120,128,.16);color:${C.sub};font-size:15px;flex:none;box-sizing:border-box;padding:0`,
+    "✕");
+  closeBtn.setAttribute("aria-label", "닫기");
+  head.append(titleBox, closeBtn);
+  card.append(head);
+
+  const listEl = el("div",
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:6px;max-height:38vh;overflow:auto;box-sizing:border-box");
+  listEl.setAttribute("role", "radiogroup");
+  listEl.setAttribute("aria-label", "다운로드 후보");
+  card.append(listEl);
+
   let selected = 0;
+  const rowCss = (on) =>
+    "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
+    `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
+    `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent}` : "none"}`;
   const rows = list.map((c, idx) => {
-    const b = doc.createElement("button");
-    b.className = "row";
+    const b = el("button", rowCss(idx === 0));
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", idx === 0 ? "true" : "false");
     let host = "";
     try { host = new URL(c.u).host; } catch {}
-    b.innerHTML = `<span class="check">✓</span><span class="meta"><b></b><small></small></span>`;
-    b.querySelector("b").textContent = `후보 ${idx + 1} · ${c.type}`;
-    b.querySelector("small").textContent = host;
+    const check = el("span",
+      `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box`,
+      "✓");
+    const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
+    meta.append(
+      el("b", "display:block;font-size:15px;font-weight:600;box-sizing:border-box", `후보 ${idx + 1} · ${c.type}`),
+      el("small",
+        `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
+        host)
+    );
+    b.append(check, meta);
     b.onclick = () => {
       selected = idx;
-      rows.forEach((r, i) => r.setAttribute("aria-checked", i === idx ? "true" : "false"));
+      rows.forEach((r, i) => {
+        r.setAttribute("aria-checked", i === idx ? "true" : "false");
+        r.style.cssText = rowCss(i === idx);
+        r.firstChild.style.visibility = i === idx ? "visible" : "hidden";
+      });
     };
     listEl.append(b);
     return b;
   });
+
+  const progEl = el("div", "margin-top:14px;box-sizing:border-box");
+  progEl.hidden = true;
+  const barTrack = el("div", `height:6px;border-radius:3px;background:${C.track};overflow:hidden;box-sizing:border-box`);
+  const barEl = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:3px;box-sizing:border-box`);
+  barTrack.append(barEl);
+  const statusEl = el("div",
+    `font-size:13px;color:${C.sub};margin-top:8px;font-variant-numeric:tabular-nums;box-sizing:border-box`);
+  statusEl.setAttribute("aria-live", "polite");
+  progEl.append(barTrack, statusEl);
+  card.append(progEl);
+
+  const actions = el("div", "display:flex;gap:10px;margin-top:16px;box-sizing:border-box");
+  const primaryBtn = el("button",
+    `flex:1;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
+    "다운로드");
+  const cancelBtn = el("button",
+    `min-height:48px;padding:0 20px;border-radius:14px;border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
+    "취소");
+  cancelBtn.hidden = true;
+  actions.append(primaryBtn, cancelBtn);
+  card.append(actions);
+
   if (!list.length) {
-    listEl.innerHTML = `<div class="empty">재생을 시작한 뒤 다시 눌러보세요.</div>`;
-    $(".primary").disabled = true;
+    listEl.append(el("div", `font-size:15px;color:${C.sub};padding:12px 2px;box-sizing:border-box`,
+      "재생을 시작한 뒤 다시 눌러보세요."));
+    primaryBtn.disabled = true;
+    primaryBtn.style.opacity = ".45";
   }
-  const progEl = $(".prog"), barEl = $(".bar i"), statusEl = $(".status");
-  const primaryBtn = $(".primary"), cancelBtn = $(".cancel");
+  doc.documentElement.append(panel);
+
   const setStatus = (txt, frac) => {
     progEl.hidden = false;
     statusEl.textContent = txt;
     if (frac != null) barEl.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
   };
   let controller = null;
-  $(".close").onclick = () => {
+  closeBtn.onclick = () => {
     if (controller) controller.abort();
     panel.remove();
   };
