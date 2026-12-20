@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.6";
+  const VER = "0.3.7";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -835,8 +835,11 @@
             const eta = msg.done > 2 && speed > 0
               ? " · 남은 약 " + Math.ceil(((msg.bytes / msg.done) * (msg.total - msg.done)) / 1048576 / speed / 60) + "분"
               : "";
+            const est = msg.done > 2
+              ? " / 약 " + ((msg.bytes / msg.done) * msg.total / 1048576).toFixed(0) + "MB"
+              : "";
             setStatus(
-              `${msg.done}/${msg.total} · ${(msg.bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s · 동시${msg.limit}${eta}`,
+              `${msg.done}/${msg.total} · ${(msg.bytes / 1048576).toFixed(1)}MB${est} · ${speed.toFixed(1)}MB/s · 동시${msg.limit}${eta}`,
               msg.done / msg.total
             );
           } else if (msg.type === "done") resolve();
@@ -887,8 +890,11 @@
       const eta = done > 2 && speed > 0
         ? " · 남은 약 " + Math.ceil(((bytes / done) * (tasks.length - done)) / 1048576 / speed / 60) + "분"
         : "";
+      const est = done > 2
+        ? " / 약 " + ((bytes / done) * tasks.length / 1048576).toFixed(0) + "MB"
+        : "";
       setStatus(
-        `${done}/${tasks.length} · ${(bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s · 동시${limit}${eta}`,
+        `${done}/${tasks.length} · ${(bytes / 1048576).toFixed(1)}MB${est} · ${speed.toFixed(1)}MB/s · 동시${limit}${eta}`,
         done / tasks.length
       );
     };
