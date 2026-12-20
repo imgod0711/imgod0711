@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v29";
+  const VER = "v30";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -94,12 +94,21 @@
   };
   collect();
   if (!cand.size) {
-    // 재생이 시작되거나 플레이어가 늦게 붙으면 자동 감지 (최대 8초)
+    // 패널 먼저 띄우고 탐색 표시, 재생 시작/늦은 플레이어 자동 감지 (최대 8초)
+    const searching = doc.createElement("div");
+    searching.id = "_v";
+    searching.style.cssText =
+      "position:fixed!important;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+      "z-index:2147483647;background:rgba(28,28,30,.88);color:#f5f5f7;border-radius:16px;" +
+      "padding:14px 18px;font:15px system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.28)";
+    searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요";
+    doc.documentElement.append(searching);
     const deadline = Date.now() + 8000;
     while (!cand.size && Date.now() < deadline) {
       await sleep(500);
       collect();
     }
+    searching.remove();
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
   const nonAd = allCands.filter((c) => !c.ad);
