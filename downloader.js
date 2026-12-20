@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.4-dev";
+  const VER = "1.1.5-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -415,7 +415,7 @@
   let miniFocused = false;
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
   let morphAnim = null;
-  const morph = (apply) => {
+  const morph = (apply, duration = 340) => {
     const from = panel.offsetHeight;
     // 높이를 먼저 고정해 두고 내용을 바꿔야, 바뀐 높이가 한 프레임 먼저 그려져 애니메이션이 사라져 보이지 않는다
     panel.style.height = from + "px";
@@ -430,10 +430,10 @@
     if (morphAnim) { const prev = morphAnim; morphAnim = null; prev.oncancel = null; prev.cancel(); }
     morphAnim = panel.animate(
       [{ height: from + "px" }, { height: to + "px" }],
-      { duration: 340, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
+      { duration, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
     morphAnim.onfinish = clear;
     morphAnim.oncancel = clear;
-    card.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 280, easing: "ease-out" });
+    card.animate([{ opacity: .35 }, { opacity: 1 }], { duration, easing: "ease-out" });
   };
   const expand = () => {
     if (mini.style.display !== "block") return; // 이미 펼쳐져 있으면 애니메이션 없이 그대로
@@ -459,7 +459,7 @@
       panel.style.width = panelW;
       panel.style.maxWidth = panelMaxW;
       panel.style.opacity = ".92";
-    });
+    }, 650); // 축소는 천천히 (너무 빠르면 순간이동처럼 보임)
   };
   mini.onclick = (e) => { expand(); miniFocused = false; if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
   doc.documentElement.append(panel);
