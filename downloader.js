@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.16";
+  const VER = "0.3.17";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -267,7 +267,7 @@
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;overflow:auto;box-sizing:border-box");
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box");
   listEl.setAttribute("role", "radiogroup");
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
