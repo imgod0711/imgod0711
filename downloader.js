@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v24";
+  const VER = "v25";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -986,7 +986,23 @@
       setTimeout(() => panel.remove(), 3000);
     } catch (err) {
       expand();
-      setStatus(err.message === "stop" ? "취소했어요" : "실패: " + err.message, null);
+      const ERRMSG = {
+        "404": "서버에서 파일을 못 찾았어요 (404). 영상을 재생한 뒤 다시 눌러보세요",
+        "403": "서버가 접근을 거부했어요 (403). 재생 중인지 확인해 주세요",
+        "429": "서버가 요청을 제한하고 있어요 (429). 잠시 뒤 다시 시도해 주세요",
+        "500": "서버 오류예요 (500)", "502": "서버 오류예요 (502)",
+        "503": "서버가 바빠요 (503). 잠시 뒤 다시 시도해 주세요",
+        "504": "서버 응답이 늦어요 (504)",
+        CORS: "브라우저가 교차 출처 다운로드를 막았어요",
+        time: "연결이 너무 느려서 끊겼어요",
+        empty: "빈 파일이 왔어요",
+        html: "영상 대신 오류 페이지가 왔어요",
+        bad: "플레이리스트 형식이 아니에요",
+        no: "받을 수 있는 영상을 못 찾았어요",
+        DRM: "DRM이 걸린 영상이라 받을 수 없어요",
+      };
+      setStatus(err.message === "stop" ? "취소했어요"
+        : "실패: " + (ERRMSG[err.message] || err.message), null);
     } finally {
       panel._cleanup?.();
       // 다운로드 중 대역폭 경합으로 멈춘 플레이어 복구
