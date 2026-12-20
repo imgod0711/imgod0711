@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v23";
+  const VER = "v24";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -403,7 +403,7 @@
       arm();
       if (!res.ok) {
         clearTimeout(stall);
-        if ([429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
+        if ([403, 404, 429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
           const ra = +res.headers.get("retry-after");
           await sleep(ra > 0 ? Math.min(ra, 30) * 1000 : 500 * (attempt + 1) + Math.random() * 500);
           return fetchRetry(url, ctrl, handler, attempt + 1, range);
@@ -462,6 +462,12 @@
   };
 
   async function parsePlaylist(url, ctrl) {
+    // 플레이리스트 URL의 토큰 쿼리를 세그먼트에도 전파 (없으면 404 나는 서버 대응)
+    const plQuery = (() => { try { return new URL(url).search; } catch { return ""; } })();
+    const absQ = (u) => {
+      const out = abs(u, url);
+      return plQuery && !out.includes("?") ? out + plQuery : out;
+    };
     const text = await fetchRetry(url, ctrl, (res) => res.text());
     if (!text.includes("EXTM3U")) fail("bad");
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
@@ -470,9 +476,9 @@
       let audioUrl = null, subUrl = null;
       for (const line of lines) {
         if (is(line, "MEDIA:") && attr(line, "TYPE") === "AUDIO" && attr(line, "URI"))
-          audioUrl = abs(attr(line, "URI"), url);
+          audioUrl = absQ(attr(line, "URI"));
         if (is(line, "MEDIA:") && attr(line, "TYPE") === "SUBTITLES" && attr(line, "URI") && !subUrl)
-          subUrl = abs(attr(line, "URI"), url);
+          subUrl = absQ(attr(line, "URI"));
       }
       let best = null, bestBw = -1;
       lines.forEach((line, idx) => {
@@ -481,7 +487,7 @@
         const next = lines[idx + 1];
         if (next && !next.startsWith("#") && bw > bestBw) {
           bestBw = bw;
-          best = abs(next, url);
+          best = absQ(next);
         }
       });
       if (!best) fail("no");
@@ -499,19 +505,19 @@
     const segs = [];
     for (const line of lines) {
       if (!line.startsWith("#")) {
-        segs.push({ u: abs(line, url), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: segRange });
+        segs.push({ u: absQ(line), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: segRange });
         if (segRange) prevEnd = segRange[1] + 1;
         segRange = null;
       } else if (is(line, "MEDIA-SEQUENCE:")) seq = +line.split(":")[1] || 0;
       else if (line.startsWith("#EXT-X-BYTERANGE:")) segRange = parseRange(line.split(":")[1], prevEnd);
       else if (is(line, "MAP:")) {
-        mapUrl = abs(attr(line, "URI"), url);
+        mapUrl = absQ(attr(line, "URI"));
         const br = attr(line, "BYTERANGE");
         mapRange = br ? parseRange(br, 0) : null;
       } else if (is(line, "KEY:")) {
         const method = attr(line, "METHOD");
         if (method === "NONE") { keyUrl = keyIv = null; }
-        else if (method === "AES-128") { keyUrl = abs(attr(line, "URI"), url); keyIv = attr(line, "IV"); }
+        else if (method === "AES-128") { keyUrl = absQ(attr(line, "URI")); keyIv = attr(line, "IV"); }
         else fail(method);
       }
     }
@@ -646,7 +652,7 @@
           arm();
           if (!res.ok) {
             clearTimeout(stall);
-            if ([429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
+            if ([403, 404, 429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
               const ra = +res.headers.get("retry-after");
               await sleep(ra > 0 ? Math.min(ra, 30) * 1000 : 500 * (attempt + 1));
               return fetchBuf(url, range, onBytes, attempt + 1);
