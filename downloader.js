@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.34-dev";
+  const VER = "1.0.35-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -409,39 +409,49 @@
     `display:none;width:100%;min-height:44px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;padding:0`, // 긴 상태 문구가 두 줄로 늘어나지 않게 한 줄 말줄임 (전체는 펼치면 보임)
     "받는 중…");
   card.append(mini);
-  let idleTimer = null, miniFocused = false;
+  let miniFocused = false;
+  // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
+  const morph = (apply) => {
+    const from = panel.offsetHeight;
+    apply();
+    const to = panel.offsetHeight;
+    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) return;
+    panel.style.height = from + "px";
+    panel.style.overflow = "hidden";
+    const a = panel.animate(
+      [{ height: from + "px", opacity: panel.style.opacity || "1" }, { height: to + "px", opacity: panel.style.opacity || "1" }],
+      { duration: 280, easing: "cubic-bezier(.32,.72,0,1)" }); // iOS 시트와 비슷한 감속 곡선
+    const done = () => { panel.style.height = ""; panel.style.overflow = ""; };
+    a.onfinish = done; a.oncancel = done;
+    card.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 280, easing: "ease-out" });
+  };
   const expand = () => {
+    if (mini.style.display !== "block") return; // 이미 펼쳐져 있으면 애니메이션 없이 그대로
     if (root.activeElement === mini) miniFocused = true; // 숨겨지면 포커스가 사라져 종료 시 복원용으로 기억
-    mini.style.display = "none";
-    head.style.display = "";
-    progEl.style.display = "";
-    listEl.style.display = "flex";
-    actions.style.display = "flex";
-    card.style.padding = "20px";
-    panel.style.width = panelW;
-    panel.style.opacity = "1";
+    morph(() => {
+      mini.style.display = "none";
+      head.style.display = "";
+      progEl.style.display = "";
+      listEl.style.display = "flex";
+      actions.style.display = "flex";
+      card.style.padding = "20px";
+      panel.style.width = panelW;
+      panel.style.opacity = "1";
+    });
   };
   const collapse = () => {
-    if (!panel._r) return;
-    [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
-    mini.style.display = "block";
-    if (root.activeElement && root.activeElement !== mini) mini.focus(); // 숨겨지는 요소에 포커스가 남지 않게
-    card.style.padding = "4px 12px";
-    panel.style.width = panelW;
-    panel.style.maxWidth = panelMaxW;
-    panel.style.opacity = ".92";
+    if (!panel._r || mini.style.display === "block") return;
+    morph(() => {
+      [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
+      mini.style.display = "block";
+      if (root.activeElement && root.activeElement !== mini) mini.focus(); // 숨겨지는 요소에 포커스가 남지 않게
+      card.style.padding = "4px 12px";
+      panel.style.width = panelW;
+      panel.style.maxWidth = panelMaxW;
+      panel.style.opacity = ".92";
+    });
   };
-  const armIdle = () => {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      const a = root.activeElement;
-      let kb = false;
-      try { kb = !!a && a !== mini && a.matches(":focus-visible"); } catch {} // 키보드 포커스 중엔 접지 않음 (마우스 포커스는 기존대로 접힘)
-      if (kb) armIdle(); else collapse();
-    }, 3000);
-  };
-  mini.onclick = (e) => { expand(); miniFocused = false; armIdle(); if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
-  panel.addEventListener("pointerdown", () => { if (panel._r) armIdle(); });
+  mini.onclick = (e) => { expand(); miniFocused = false; if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
   doc.documentElement.append(panel);
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
@@ -822,7 +832,6 @@
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
     if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
     setStatus("준비 중…", 0, true);
-    armIdle();
     let wakeLock = null;
     try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
     const onVis = async () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
@@ -916,7 +925,6 @@
           || (/^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
     } finally {
-      clearTimeout(idleTimer); // 접힘 타이머가 종료 뒤까지 남지 않게 명시 정리
       panel._cleanup?.();
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
