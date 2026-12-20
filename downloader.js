@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.15";
+  const VER = "0.3.16";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -340,7 +340,7 @@
   progEl.append(barTrack, statusEl);
   card.append(progEl);
 
-  const actions = el("div", "display:flex;gap:24px !important;margin-top:24px;box-sizing:border-box");
+  const actions = el("div", "display:flex;flex-direction:column;gap:24px !important;margin-top:24px;box-sizing:border-box");
   const primaryBtn = el("button",
     `flex:1;width:100%;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
@@ -721,7 +721,6 @@
     closeBtn.style.display = "none";
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
-    actions.style.flexDirection = "column";
     rows.forEach((r) => (r.disabled = true));
     controller = new AbortController();
     savedBytes = 0;
@@ -811,7 +810,6 @@
       cancelBtn.hidden = true;
       pauseBtn.hidden = true;
       closeBtn.style.display = "";
-      actions.style.flexDirection = "";
       rows.forEach((r) => (r.disabled = false));
     }
   };
