@@ -77,7 +77,7 @@
   t.documentElement.append(f);
   const d = f.children[0];
   const h = (t) => (d.textContent = t);
-  h(p + "\n[v5]");
+  h(p + "\n[v6]");
   const y = [...f.getElementsByTagName("button")];
   const g = y[y.length - 1];
   let E;
@@ -204,6 +204,9 @@
       a.push(t);
     }
     let i = 0, u = 0, bytes = 0, shown = 0;
+    // 동시 다운로드 수를 6에서 시작해 오류가 없으면 16까지 올리고,
+    // 오류가 나면 절반으로 줄인다 (서버 제한에 맞춰 자동 조절).
+    let limit = 6, active = 0, lastErr = 0;
     const samples = [];
     const prog = () => {
       const now = performance.now();
@@ -213,34 +216,63 @@
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
+      const eta = u > 2 && speed > 0
+        ? " · 남은 약 " + Math.ceil(((bytes / u) * (a.length - u)) / 1048576 / speed / 60) + "분"
+        : "";
       h(p + "\n" + u + "/" + a.length + " · " + (bytes / 1048576).toFixed(1) +
-        "MB · " + speed.toFixed(1) + "MB/s");
+        "MB · " + speed.toFixed(1) + "MB/s · 동시" + limit + eta);
     };
+    const ramp = setInterval(() => {
+      if (performance.now() - lastErr > 4000 && limit < 16) { limit += 2; prog(); }
+    }, 2000);
     try {
-      await Promise.all(Array.from({ length: 6 }, async () => {
-        for (; i < a.length;) {
+      await Promise.all(Array.from({ length: 16 }, async () => {
+        for (;;) {
+          if (n.signal.aborted) r("stop");
+          if (i >= a.length) return;
+          if (active >= limit) {
+            await new Promise((r) => setTimeout(r, 150));
+            continue;
+          }
           const t = i++;
           const e = a[t];
-          let o = await w(e.u, n, e.r, (d) => { bytes += d; prog(); });
-          if (e.k) {
-            const t = new Uint8Array(16);
-            (e.v ? e.v.replace(/^0x/i, "") : e.n.toString(16))
-              .padStart(32, "0").slice(-32).match(/../g)
-              .forEach((e, n) => (t[n] = parseInt(e, 16)));
-            o = await crypto.subtle.decrypt(
-              { name: "AES-CBC", iv: t },
-              await (c[e.k] ||= w(e.k, n).then((t) =>
-                crypto.subtle.importKey("raw", t, { name: "AES-CBC" }, false, ["decrypt"]))),
-              o
-            );
+          active++;
+          try {
+            for (let attempt = 0; ; attempt++) {
+              try {
+                let o = await w(e.u, n, e.r, (d) => { bytes += d; prog(); });
+                if (e.k) {
+                  const iv = new Uint8Array(16);
+                  (e.v ? e.v.replace(/^0x/i, "") : e.n.toString(16))
+                    .padStart(32, "0").slice(-32).match(/../g)
+                    .forEach((e, n) => (iv[n] = parseInt(e, 16)));
+                  o = await crypto.subtle.decrypt(
+                    { name: "AES-CBC", iv },
+                    await (c[e.k] ||= w(e.k, n).then((t) =>
+                      crypto.subtle.importKey("raw", t, { name: "AES-CBC" }, false, ["decrypt"]))),
+                    o
+                  );
+                }
+                s[t] = o;
+                break;
+              } catch (err) {
+                if (n.signal.aborted || attempt >= 4) throw err;
+                lastErr = performance.now();
+                limit = Math.max(3, Math.floor(limit / 2));
+                await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+              }
+            }
+          } finally {
+            active--;
           }
-          s[t] = o;
           u++;
           prog();
         }
       }));
     } catch (t) {
       throw n.abort(), t;
+    } finally {
+      clearInterval(ramp);
     }
     n.signal.aborted && r("stop");
     const m = e[0];
