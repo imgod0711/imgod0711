@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.15-dev";
+  const VER = "1.1.16-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -13,8 +13,8 @@
   const fail = (m) => { throw Error(m); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)").matches;
-  const bgAlpha = reducedTransparency ? ".97" : ".88"; // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
-  const panelBlur = reducedTransparency ? "none" : "blur(20px) saturate(1.6)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
+  const bgAlpha = reducedTransparency ? ".97" : ".58"; // 리퀴드 글래스: 뒤가 비치되 텍스트는 읽히게 // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
+  const panelBlur = reducedTransparency ? "none" : "blur(28px) saturate(1.9) brightness(1.06)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
   const moreContrast = matchMedia("(prefers-contrast: more)").matches; // 대비 강화 설정이면 보조 텍스트·테두리를 진하게
   const forcedColors = matchMedia("(forced-colors: active)").matches; // Windows 고대비에선 그림자·배경이 강제 팔레트로 대체됨
   // 가로 모드 노치: 좌우 safe-area만큼 너비를 줄이고 중심을 그 차이만큼 옮겨 양쪽 여백이 같아지게 (env 미지원 브라우저는 기존 선언 유지)
@@ -273,8 +273,10 @@
   const card = el("div",
     "box-sizing:border-box;direction:ltr;text-align:left;-webkit-text-size-adjust:100%;text-size-adjust:100%;" + // iOS 가로 모드 텍스트 자동 확대가 패널 레이아웃을 깨지 않게
     "font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
-    `color:${C.text};background:${C.bg};-webkit-backdrop-filter:${panelBlur};backdrop-filter:${panelBlur};` +
-    `border:.5px solid ${C.border};border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:20px`);
+    `color:${C.text};background:linear-gradient(135deg,rgba(255,255,255,${dark ? ".14" : ".45"}),rgba(255,255,255,0) 42%),${C.bg};` +
+    `-webkit-backdrop-filter:${panelBlur};backdrop-filter:${panelBlur};` +
+    `border:.5px solid ${C.border};border-radius:26px;padding:20px;` +
+    `box-shadow:0 18px 50px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,${dark ? ".28" : ".65"}),inset 0 -1px 0 rgba(255,255,255,${dark ? ".08" : ".25"}),inset 1px 0 0 rgba(255,255,255,${dark ? ".10" : ".35"})`);
   // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
   root.append(el("style", null,
     `@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}`), card);
@@ -308,7 +310,7 @@
   const rowCss = (on) =>
     "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;padding:8px 12px;border-radius:12px;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
-    `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent}` : "none"}` +
+    `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
   const thumbSrc = // 모든 행이 같은 썸네일이라 행마다 다시 찾지 않는다
     (videoEl && videoEl.poster) ||
@@ -384,14 +386,14 @@
 
   const actions = el("div", "display:flex;flex-direction:column;margin-top:20px;box-sizing:border-box");
   const primaryBtn = el("button",
-    `flex:1;width:100%;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
+    `flex:1;width:100%;min-width:0;min-height:48px;border-radius:16px;border:0;cursor:pointer;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
   const cancelBtn = el("button",
-    `flex:1;min-height:48px;padding:0;border-radius:14px;border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
+    `flex:1;min-height:48px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
     "취소");
   cancelBtn.hidden = true;
   const pauseBtn = el("button",
-    `flex:1;min-height:48px;padding:0;border-radius:14px;border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
+    `flex:1;min-height:48px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
     "일시정지");
   pauseBtn.hidden = true;
   pauseBtn.setAttribute("aria-pressed", "false"); // 토글 상태는 라벨만이 아니라 상태로도 전달
