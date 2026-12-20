@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v18";
+  const VER = "v19";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -113,6 +113,8 @@
       .replace(/\s+/g, " ")
       .trim();
     if (t.length < 3 || t.length > 100) return;
+    if (typeof siteName !== "undefined" && siteName && t.toLowerCase() === siteName.toLowerCase()) return;
+    if (/^https?:\/\//i.test(t)) return;
     if (BAD.some((re) => re.test(t))) return;
     let s = score;
     if (t.length >= 5 && t.length <= 60) s += 10;       // 적당한 길이
@@ -121,13 +123,24 @@
     const prev = titles.get(t);
     if (!prev || prev < s) titles.set(t, s);
   };
-  // JSON-LD (name/headline 재귀 탐색)
+  const siteName = (doc.querySelector('meta[property="og:site_name"]') || {}).content || "";
+  const stripSite = (t) => {
+    if (!t) return t;
+    let out = String(t).trim();
+    if (siteName) {
+      out = out.replace(new RegExp("\\s*[|·\\-–—:]\\s*" + siteName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i"), "");
+      out = out.replace(new RegExp("^" + siteName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*[|·\\-–—:]\\s*", "i"), "");
+    }
+    return out;
+  };
+  // JSON-LD (VideoObject면 가점, name/headline 재귀 탐색)
   doc.querySelectorAll('script[type="application/ld+json"]').forEach((el) => {
     try {
       const walk = (v) => {
         if (!v || typeof v !== "object") return;
-        if (typeof v.name === "string") addTitle(v.name, 105);
-        if (typeof v.headline === "string") addTitle(v.headline, 105);
+        const bonus = /VideoObject/i.test(v["@type"] || "") ? 15 : 0;
+        if (typeof v.name === "string") addTitle(stripSite(v.name), 105 + bonus);
+        if (typeof v.headline === "string") addTitle(stripSite(v.headline), 105 + bonus);
         Object.values(v).forEach(walk);
       };
       walk(JSON.parse(el.textContent));
@@ -138,7 +151,7 @@
     if (m) addTitle(m[1], 90);
   });
   const meta = (sel, score) =>
-    doc.querySelectorAll(sel).forEach((el) => addTitle(el.content, score));
+    doc.querySelectorAll(sel).forEach((el) => addTitle(stripSite(el.content), score));
   meta('meta[property="og:title"]', 95);
   meta('meta[name="twitter:title"]', 92);
   meta('meta[name="title"]', 85);
@@ -169,6 +182,10 @@
     if (/title|subject|headline|heading/.test(key)) s += 30;
     if (el.closest("nav,footer,aside,header")) s -= 40;
     if (videoEl && (videoEl.compareDocumentPosition(el) & 4)) s += 15; // 영상 뒤쪽
+    if (videoEl) {
+      const dist = Math.abs(el.getBoundingClientRect().top - videoEl.getBoundingClientRect().bottom);
+      if (dist < 200) s += 12; else if (dist < 600) s += 5;
+    }
     addTitle(txt, s);
   });
   const title = ([...titles.entries()].sort((a, b) => b[1] - a[1])[0] || ["video"])[0];
@@ -376,6 +393,7 @@
     arm();
     try {
       const res = await fetch(url, {
+        priority: "high",
         signal: AbortSignal.any([ctrl.signal, inner.signal]),
         headers: range ? { Range: "bytes=" + range.join("-") } : undefined,
       });
@@ -840,7 +858,7 @@
                     buf
                   );
                 }
-                parts[idx] = buf;
+                parts[idx] = new Blob([buf]);
                 break;
               } catch (err) {
                 if (ctrl.signal.aborted || attempt >= 4) throw err;
