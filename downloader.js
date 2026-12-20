@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v17";
+  const VER = "v18";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -359,6 +359,7 @@
   cancelBtn.onclick = () => controller && controller.abort();
   pauseBtn.onclick = () => {
     panel._paused = !panel._paused;
+    activeWorkers.forEach((w) => w.postMessage({ type: "pause", value: panel._paused }));
     pauseBtn.textContent = panel._paused ? "재개" : "일시정지";
     if (panel._paused) setStatus("일시정지됨", null);
   };
@@ -598,6 +599,175 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
 
+  // ================= 워커 다운로드 (백그라운드 탭에서도 계속) =================
+  const activeWorkers = new Set();
+  function segWorkerMain() {
+    let paused = false, aborted = false;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    onmessage = async (e) => {
+      const msg = e.data;
+      if (msg.type === "pause") { paused = msg.value; return; }
+      if (msg.type === "abort") { aborted = true; return; }
+      if (msg.type !== "start") return;
+      const tasks = msg.tasks;
+      const keyCache = {};
+      let next = 0, done = 0, bytes = 0, limit = 6, active = 0, lastErr = 0;
+      const fetchBuf = async (url, range, onBytes, attempt = 0) => {
+        const inner = new AbortController();
+        let stall;
+        const arm = () => { clearTimeout(stall); stall = setTimeout(() => inner.abort(), 12000); };
+        arm();
+        try {
+          const res = await fetch(url, {
+            signal: inner.signal,
+            headers: range ? { Range: "bytes=" + range.join("-") } : undefined,
+          });
+          arm();
+          if (!res.ok) {
+            clearTimeout(stall);
+            if ([429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
+              const ra = +res.headers.get("retry-after");
+              await sleep(ra > 0 ? Math.min(ra, 30) * 1000 : 500 * (attempt + 1));
+              return fetchBuf(url, range, onBytes, attempt + 1);
+            }
+            throw Error(res.status);
+          }
+          const reader = res.body.getReader();
+          const chunks = [];
+          let len = 0;
+          try {
+            for (;;) {
+              const { done: fin, value } = await reader.read();
+              if (fin) break;
+              arm();
+              chunks.push(value);
+              len += value.byteLength;
+              onBytes && onBytes(value.byteLength);
+            }
+          } catch (err) {
+            onBytes && onBytes(-len);
+            throw err;
+          }
+          clearTimeout(stall);
+          const out = new Uint8Array(len);
+          let off = 0;
+          for (const ch of chunks) { out.set(ch, off); off += ch.byteLength; }
+          return range && res.status === 200 ? out.buffer.slice(range[0], range[1] + 1) : out.buffer;
+        } catch (err) {
+          clearTimeout(stall);
+          if (aborted) throw Error("stop");
+          if ((inner.signal.aborted || err.name === "TypeError") && attempt < 3) {
+            await sleep(700 * (attempt + 1));
+            return fetchBuf(url, range, onBytes, attempt + 1);
+          }
+          throw err;
+        }
+      };
+      const ramp = setInterval(() => {
+        if (performance.now() - lastErr > 4000 && limit < 16) limit += 2;
+      }, 2000);
+      try {
+        await Promise.all(Array.from({ length: 16 }, async () => {
+          for (;;) {
+            if (aborted) throw Error("stop");
+            if (next >= tasks.length) return;
+            if (paused || active >= limit) { await sleep(200); continue; }
+            const idx = next++;
+            const seg = tasks[idx];
+            active++;
+            try {
+              for (let attempt = 0; ; attempt++) {
+                try {
+                  let buf = await fetchBuf(seg.u, seg.r, (d) => {
+                    bytes += d;
+                    postMessage({ type: "prog", done, total: tasks.length, bytes, limit });
+                  });
+                  if (!buf.byteLength) throw Error("empty");
+                  const head4 = new TextDecoder().decode(buf.slice(0, 4)).toLowerCase();
+                  if (head4.startsWith("<!do") || head4.startsWith("<htm")) throw Error("html");
+                  if (seg.k) {
+                    const iv = new Uint8Array(16);
+                    (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
+                      .padStart(32, "0").slice(-32).match(/../g)
+                      .forEach((h, i) => (iv[i] = parseInt(h, 16)));
+                    buf = await crypto.subtle.decrypt(
+                      { name: "AES-CBC", iv },
+                      await (keyCache[seg.k] ||= fetchBuf(seg.k).then((k) =>
+                        crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))
+                        .catch((err) => { delete keyCache[seg.k]; throw err; })),
+                      buf
+                    );
+                  }
+                  postMessage({ type: "part", idx, buf }, [buf]);
+                  break;
+                } catch (err) {
+                  if (aborted || attempt >= 4) throw err;
+                  lastErr = performance.now();
+                  limit = Math.max(3, Math.floor(limit / 2));
+                  await sleep(1000 * (attempt + 1));
+                }
+              }
+            } finally {
+              active--;
+            }
+            done++;
+            postMessage({ type: "prog", done, total: tasks.length, bytes, limit });
+          }
+        }));
+        postMessage({ type: "done" });
+      } catch (err) {
+        postMessage({ type: "error", message: err.message });
+      } finally {
+        clearInterval(ramp);
+      }
+    };
+  }
+  async function downloadViaWorker(tasks, ctrl) {
+    const src = "(" + segWorkerMain.toString() + ")()";
+    let worker;
+    try {
+      worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    } catch { fail("worker"); }
+    activeWorkers.add(worker);
+    const parts = [];
+    let shown = 0;
+    const samples = [];
+    try {
+      await new Promise((resolve, reject) => {
+        const onAbort = () => { worker.postMessage({ type: "abort" }); reject(Error("stop")); };
+        ctrl.signal.addEventListener("abort", onAbort, { once: true });
+        worker.onerror = (e) => reject(Error("worker"));
+        worker.onmessage = (e) => {
+          const msg = e.data;
+          if (msg.type === "part") parts[msg.idx] = msg.buf;
+          else if (msg.type === "prog") {
+            const now = performance.now();
+            if (now - shown < 150 && msg.done < msg.total) return;
+            shown = now;
+            samples.push([now, msg.bytes]);
+            while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
+            const [tOld, bOld] = samples[0];
+            const speed = now > tOld ? (msg.bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
+            const eta = msg.done > 2 && speed > 0
+              ? " · 남은 약 " + Math.ceil(((msg.bytes / msg.done) * (msg.total - msg.done)) / 1048576 / speed / 60) + "분"
+              : "";
+            setStatus(
+              `${msg.done}/${msg.total} · ${(msg.bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s · 동시${msg.limit}${eta}`,
+              msg.done / msg.total
+            );
+          } else if (msg.type === "done") resolve();
+          else if (msg.type === "error") reject(Error(msg.message));
+        };
+        worker.postMessage({ type: "start", tasks });
+        if (panel._paused) worker.postMessage({ type: "pause", value: true });
+      });
+    } finally {
+      activeWorkers.delete(worker);
+      worker.terminate();
+    }
+    return parts;
+  }
+
   async function downloadHls(segs, ctrl, suffix = "") {
     const tasks = [], parts = [], keyCache = {};
     let lastMap = null;
@@ -605,6 +775,19 @@
       const mapKey = seg.m + seg.mr;
       if (seg.m && mapKey !== lastMap) { tasks.push({ u: seg.m, r: seg.mr }); lastMap = mapKey; }
       tasks.push(seg);
+    }
+    // 워커가 되면 백그라운드 탭에서도 계속 받는다. 막히면 메인 스레드로 폴백.
+    try {
+      const wparts = await downloadViaWorker(tasks, ctrl);
+      const firstW = segs[0];
+      const extW = /\.vtt/i.test(firstW.u) ? ".vtt"
+        : "." + (firstW.m || /\.(m4s|mp4)/i.test(firstW.u) ? "mp4" : "ts");
+      saveBlob(wparts, extW, suffix);
+      return;
+    } catch (err) {
+      if (ctrl.signal.aborted || err.message === "stop") fail("stop");
+      if (err.message !== "worker") throw err;
+      // 워커 생성 자체가 막힌 경우에만 아래 메인 스레드 경로로 폴백
     }
     let next = 0, done = 0, bytes = 0, shown = 0;
     let limit = 6, active = 0, lastErr = 0;
