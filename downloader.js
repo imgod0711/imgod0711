@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.9-dev";
+  const VER = "1.1.10-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -968,7 +968,6 @@
       } catch {}
       setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
     } catch (err) {
-      barEl.style.width = "0"; // 취소·실패 시 진행 바를 비워 의미 없는 채움이 남지 않게
       expand();
       const ERRMSG = {
         "404": "서버에서 파일을 못 찾았어요 (404). 영상을 재생한 뒤 다시 눌러보세요",
@@ -997,7 +996,7 @@
       panel._cleanup?.();
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
-      if (barAnim) { barAnim.cancel(); barAnim = null; barEl.style.transform = ""; barEl.style.width = "0"; } // 실패·취소 시 불확정 바(40%)가 의미 없이 남지 않게 비움
+      if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
       controller = null;
       primaryBtn.disabled = !selected.size;
       primaryBtn.style.opacity = selected.size ? "1" : ".45";
