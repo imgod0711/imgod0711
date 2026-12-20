@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.6-dev";
+  const VER = "1.1.7-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -424,10 +424,10 @@
     panel.style.height = from + "px";
     panel.style.overflow = "hidden";
     card.style.height = "100%"; // 유리 배경이 패널 높이를 채워야 축소가 눈에 보임
-    fadeOut.forEach((e) => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-out", fill: "forwards" }));
-    fadeIn.forEach((e) => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 180, easing: "ease-in", fill: "backwards" }));
+    fadeOut.forEach((e) => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: "ease-out", fill: "forwards" }));
+    fadeIn.forEach((e) => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 100, easing: "ease-in", fill: "backwards" }));
     const a = panel.animate([{ height: from + "px" }, { height: to + "px" }],
-      { duration: 500, easing: "ease-in-out" }); // 앞부분에 몰린 곡선은 스냅처럼 보여 대칭 곡선 사용
+      { duration: 320, easing: "ease-in-out" }); // 앞부분에 몰린 곡선은 스냅처럼 보여 대칭 곡선 사용
     const finish = () => {
       panel.style.height = ""; panel.style.overflow = ""; card.style.height = "";
       [...fadeOut, ...fadeIn].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel())); // fill:forwards 잔류 제거
