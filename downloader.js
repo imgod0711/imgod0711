@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.20-dev";
+  const VER = "1.1.21-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -503,7 +503,25 @@
       card.style.position = "";
     });
   };
-  mini.onclick = (e) => { expand(); miniFocused = false; if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
+  let miniTap = 0, miniTapTimer = null;
+  mini.onclick = (e) => {
+    if (!e.detail) { expand(); miniFocused = false; pauseBtn.focus(); return; } // 키보드는 바로 펼침
+    const now = Date.now();
+    if (now - miniTap < 350) { // 두 번 눌렀을 때만 확대
+      clearTimeout(miniTapTimer); miniTap = 0;
+      expand(); miniFocused = false;
+      return;
+    }
+    miniTap = now;
+    const { clientX: x, clientY: y } = e;
+    miniTapTimer = setTimeout(() => { // 한 번 누르면 아래 페이지로 클릭 통과
+      miniTap = 0;
+      panel.style.pointerEvents = "none";
+      const under = doc.elementFromPoint(x, y);
+      panel.style.pointerEvents = "";
+      if (under && under !== panel) under.click();
+    }, 350);
+  };
   doc.documentElement.append(panel);
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
