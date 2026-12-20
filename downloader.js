@@ -968,6 +968,7 @@
       } catch {}
       setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
     } catch (err) {
+      barEl.style.width = "0"; // 취소·실패 시 진행 바를 비워 의미 없는 채움이 남지 않게
       expand();
       const ERRMSG = {
         "404": "서버에서 파일을 못 찾았어요 (404). 영상을 재생한 뒤 다시 눌러보세요",
