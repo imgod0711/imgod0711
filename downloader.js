@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.12";
+  const VER = "0.3.13";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -726,7 +726,7 @@
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
-    const savedTime = videoEl ? videoEl.currentTime : 0;
+    if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
     setStatus("준비 중…", 0);
     armIdle();
     let wakeLock = null;
@@ -803,16 +803,7 @@
         : "실패: " + (ERRMSG[err.message] || err.message), null);
     } finally {
       panel._cleanup?.();
-      // 다운로드 중 대역폭 경합으로 멈춘 플레이어 복구
-      if (wasPlaying && videoEl && videoEl.paused) {
-        videoEl.play().catch(() => {
-          try {
-            videoEl.load();
-            videoEl.currentTime = savedTime;
-            videoEl.play().catch(() => {});
-          } catch {}
-        });
-      }
+      if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
       controller = null;
       primaryBtn.disabled = false;
