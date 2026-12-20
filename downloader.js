@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.17-dev";
+  const VER = "1.1.18-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -414,7 +414,7 @@
 
   // 다운로드 중엔 잠시 뒤 작은 알약으로 접혀 영상을 가리지 않는다. 누르면 다시 펼침.
   const mini = el("button",
-    `display:none;width:100%;min-height:44px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;padding:0`, // 긴 상태 문구가 두 줄로 늘어나지 않게 한 줄 말줄임 (전체는 펼치면 보임)
+    `display:none;width:100%;min-height:44px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:15px;font-weight:600;letter-spacing:-.2px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box;padding:0`, // 긴 상태 문구가 두 줄로 늘어나지 않게 한 줄 말줄임 (전체는 펼치면 보임)
     "받는 중…");
   card.append(mini);
   let miniFocused = false;
@@ -451,7 +451,7 @@
     progEl.hidden = false; progEl.style.opacity = "1";
     card.style.padding = "20px";
     panel.style.opacity = "1";
-    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "4px";
+    mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
     const done = () => {
@@ -483,14 +483,14 @@
     if (morphing || !panel._r || mini.style.display === "block") return;
     const old = [head, listEl, progEl, actions];
     mini.style.display = "block";
-    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "4px";
+    mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
     if (root.activeElement && root.activeElement !== mini) mini.focus();
     panel.style.opacity = ".92";
-    const to = mini.offsetHeight + 8; // 미니 높이 + 카드 위아래 패딩(4+4)
+    const to = mini.offsetHeight + 28; // 미니 높이 + 카드 위아래 패딩(14+14), 확대 패널과 여백 통일
     morphTo(to, old.filter((e) => e !== progEl), [mini], () => {
       old.forEach((e) => (e.style.display = "none"));
-      card.style.padding = "4px 12px";
+      card.style.padding = "14px 20px";
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
       card.style.position = "";
     });
