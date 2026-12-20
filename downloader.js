@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v30";
+  const VER = "0.3.1";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -450,7 +450,7 @@
       fail(inner.signal.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
     }
   }
-  const fetchBuf = (url, ctrl, range, onBytes) =>
+  const fetchBufOnce = (url, ctrl, range, onBytes) =>
     fetchRetry(url, ctrl, async (res, arm) => {
       if (!res.body) {
         const buf = await res.arrayBuffer();
@@ -478,6 +478,24 @@
       for (const ch of chunks) { out.set(ch, off); off += ch.byteLength; }
       return range && res.status === 200 ? out.buffer.slice(range[0], range[1] + 1) : out.buffer;
     }, 0, range);
+  const fetchBuf = async (url, ctrl, range, onBytes) => {
+    try {
+      return await fetchBufOnce(url, ctrl, range, onBytes);
+    } catch (err) {
+      if (err.message !== "404" && err.message !== "403") throw err;
+      const variants = [];
+      try {
+        const u = new URL(url);
+        if (u.search) { const v = new URL(url); v.search = ""; variants.push(v.href); }
+        const decoded = decodeURIComponent(url);
+        if (decoded !== url) variants.push(decoded);
+      } catch {}
+      for (const v of variants) {
+        try { return await fetchBufOnce(v, ctrl, range, onBytes); } catch {}
+      }
+      throw err;
+    }
+  };
   const attr = (line, name) => {
     const m = RegExp(name + '="([^"]+)"|' + name + "=([^,]+)").exec(line);
     return m ? m[1] || m[2] : null;
@@ -757,6 +775,8 @@
                   postMessage({ type: "part", idx, buf }, [buf]);
                   break;
                 } catch (err) {
+                  if ((err.message === "404" || err.message === "403") && seg.u.includes("?"))
+                    seg.u = seg.u.split("?")[0];
                   if (aborted || attempt >= 8) throw err;
                   lastErr = performance.now();
                   limit = Math.max(3, Math.floor(limit / 2));
