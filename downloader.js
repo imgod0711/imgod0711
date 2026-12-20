@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.14";
+  const VER = "0.3.15";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -251,7 +251,7 @@
     `border:.5px solid ${C.border};border-radius:20px;box-shadow:0 12px 40px rgba(0,0,0,.28);padding:20px`);
   root.append(card);
 
-  const head = el("div", "display:flex;gap:12px;align-items:flex-start;box-sizing:border-box");
+  const head = el("div", "position:relative;box-sizing:border-box;padding-right:44px;min-height:32px");
   const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
   const ttl = el("div",
     "font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all;box-sizing:border-box",
@@ -260,14 +260,14 @@
     list.length ? `후보 ${list.length}개 · ${VER}` : `동영상을 찾지 못했어요 · ${VER}`);
    titleBox.append(ttl, sub);
   const closeBtn = el("button",
-    `width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:rgba(120,120,128,.16);color:${C.sub};font-size:15px;flex:none;margin-left:auto;box-sizing:border-box;padding:0`,
+    `width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:rgba(120,120,128,.16);color:${C.sub};font-size:15px;position:absolute;right:0;top:0;box-sizing:border-box;padding:0`,
     "✕");
   closeBtn.setAttribute("aria-label", "닫기");
   head.append(titleBox, closeBtn);
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px;max-height:38vh;overflow:auto;box-sizing:border-box");
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:18px !important;max-height:38vh;overflow:auto;box-sizing:border-box");
   listEl.setAttribute("role", "radiogroup");
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
@@ -340,7 +340,7 @@
   progEl.append(barTrack, statusEl);
   card.append(progEl);
 
-  const actions = el("div", "display:flex;gap:24px;margin-top:24px;box-sizing:border-box");
+  const actions = el("div", "display:flex;gap:24px !important;margin-top:24px;box-sizing:border-box");
   const primaryBtn = el("button",
     `flex:1;width:100%;min-width:0;min-height:48px;border-radius:14px;border:0;cursor:pointer;background:${C.accent};color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
