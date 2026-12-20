@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.2-dev";
+  const VER = "1.1.3-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -420,9 +420,12 @@
     // 높이를 먼저 고정해 두고 내용을 바꿔야, 바뀐 높이가 한 프레임 먼저 그려져 애니메이션이 사라져 보이지 않는다
     panel.style.height = from + "px";
     panel.style.overflow = "hidden";
+    card.style.height = "100%"; // 카드(유리 배경)가 패널 높이를 채워야 축소 애니메이션이 눈에 보임 (안 그러면 카드만 먼저 줄어듦)
     apply();
-    const to = Math.min(card.offsetHeight, innerHeight - 24); // 패널 높이는 고정돼 있어 카드 높이가 목표값 (max-height 상한 반영)
-    const clear = () => { panel.style.height = ""; panel.style.overflow = ""; morphAnim = null; };
+    card.style.height = "";
+    const to = Math.min(card.offsetHeight, innerHeight - 24); // 내용 높이가 목표값 (max-height 상한 반영)
+    card.style.height = "100%";
+    const clear = () => { panel.style.height = ""; panel.style.overflow = ""; card.style.height = ""; morphAnim = null; };
     if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { clear(); return; }
     if (morphAnim) { const prev = morphAnim; morphAnim = null; prev.oncancel = null; prev.cancel(); }
     morphAnim = panel.animate(
