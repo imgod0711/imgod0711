@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v12";
+  const VER = "v13";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -322,7 +322,7 @@
     [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
     mini.style.display = "block";
     card.style.padding = "4px 12px";
-    panel.style.width = "auto";
+    panel.style.width = "min(320px,calc(100vw - 24px))";
     panel.style.maxWidth = "calc(100vw - 24px)";
     panel.style.opacity = ".92";
   };
@@ -598,6 +598,7 @@
     primaryBtn.disabled = true;
     primaryBtn.textContent = "받는 중…";
     cancelBtn.hidden = false;
+    actions.style.flexDirection = "column";
     rows.forEach((r) => (r.disabled = true));
     controller = new AbortController();
     setStatus("준비 중…", 0);
@@ -632,6 +633,7 @@
       primaryBtn.disabled = false;
       primaryBtn.textContent = "다운로드";
       cancelBtn.hidden = true;
+      actions.style.flexDirection = "";
       rows.forEach((r) => (r.disabled = false));
     }
   };
