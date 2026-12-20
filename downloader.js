@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v22";
+  const VER = "v23";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -926,11 +926,35 @@
     armIdle();
     let wakeLock = null;
     try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+
+    // 무음 오디오 재생으로 페이지가 얼지 않게 유지 (백그라운드 꼼수)
+    let keepAlive = null;
+    try {
+      const sr = 8000, secs = 2;
+      const buf = new Int16Array(sr * secs);
+      for (let i = 0; i < buf.length; i++)
+        buf[i] = Math.sin((2 * Math.PI * 30 * i) / sr) * 30; // 거의 안 들리는 저음
+      const wav = new DataView(new ArrayBuffer(44 + buf.length * 2));
+      const wstr = (off, str) => { for (let i = 0; i < str.length; i++) wav.setUint8(off + i, str.charCodeAt(i)); };
+      wstr(0, "RIFF"); wav.setUint32(4, 36 + buf.length * 2, true); wstr(8, "WAVEfmt ");
+      wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+      wav.setUint32(24, sr, true); wav.setUint32(28, sr * 2, true);
+      wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+      wstr(36, "data"); wav.setUint32(40, buf.length * 2, true);
+      buf.forEach((v, i) => wav.setInt16(44 + i * 2, v, true));
+      keepAlive = new Audio(URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" })));
+      keepAlive.loop = true;
+      keepAlive.volume = 0.01;
+      await keepAlive.play();
+      if ("mediaSession" in navigator)
+        navigator.mediaSession.metadata = new MediaMetadata({ title: "다운로드 중", artist: title });
+    } catch { keepAlive = null; }
     const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
     addEventListener("beforeunload", guard);
     panel._cleanup = () => {
       removeEventListener("beforeunload", guard);
       wakeLock?.release().catch(() => {});
+      if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; }
     };
     try {
       const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
