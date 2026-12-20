@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.8";
+  const VER = "0.3.9";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -417,92 +417,30 @@
     if (panel._paused) setStatus("일시정지됨", null);
   };
 
-  // ================= 다운로드 =================
-  // 12초간 데이터가 안 오면 끊고 재시도 (전체 시간 제한 아님)
+  // ================= 다운로드 (원본 로직) =================
   async function fetchRetry(url, ctrl, handler, attempt = 0, range) {
-    const inner = new AbortController();
-    let stall;
-    const arm = () => {
-      clearTimeout(stall);
-      stall = setTimeout(() => inner.abort(), 12000);
-    };
-    arm();
+    const timeout = AbortSignal.timeout(20000);
     try {
       const res = await fetch(url, {
-        credentials: "include",
-        priority: "high",
-        signal: AbortSignal.any([ctrl.signal, inner.signal]),
+        signal: AbortSignal.any([ctrl.signal, timeout]),
         headers: range ? { Range: "bytes=" + range.join("-") } : undefined,
       });
-      arm();
-      if (!res.ok) {
-        clearTimeout(stall);
-        if ([403, 404, 429, 500, 502, 503, 504].includes(res.status) && attempt < 3) {
-          const ra = +res.headers.get("retry-after");
-          await sleep(ra > 0 ? Math.min(ra, 30) * 1000 : 500 * (attempt + 1) + Math.random() * 500);
-          return fetchRetry(url, ctrl, handler, attempt + 1, range);
-        }
-        fail(res.status);
-      }
-      const out = await handler(res, arm);
-      clearTimeout(stall);
-      return out;
+      if (!res.ok) fail(res.status);
+      return await handler(res);
     } catch (err) {
-      clearTimeout(stall);
       if (ctrl.signal.aborted) fail("stop");
-      if ((inner.signal.aborted || err.name === "TypeError") && attempt < 3) {
-        await sleep(700 * (attempt + 1));
+      if ((timeout.aborted || err.name === "TypeError") && attempt < 2)
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
-      }
-      fail(inner.signal.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
+      fail(timeout.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
     }
   }
-  const fetchBufOnce = (url, ctrl, range, onBytes) =>
-    fetchRetry(url, ctrl, async (res, arm) => {
-      if (!res.body) {
-        const buf = await res.arrayBuffer();
-        onBytes && onBytes(buf.byteLength);
-        return range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf;
-      }
-      const reader = res.body.getReader();
-      const chunks = [];
-      let len = 0;
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          arm();
-          chunks.push(value);
-          len += value.byteLength;
-          onBytes && onBytes(value.byteLength);
-        }
-      } catch (err) {
-        onBytes && onBytes(-len);
-        throw err;
-      }
-      const out = new Uint8Array(len);
-      let off = 0;
-      for (const ch of chunks) { out.set(ch, off); off += ch.byteLength; }
-      return range && res.status === 200 ? out.buffer.slice(range[0], range[1] + 1) : out.buffer;
+  const fetchBuf = (url, ctrl, range, onBytes) =>
+    fetchRetry(url, ctrl, async (res) => {
+      const buf = await res.arrayBuffer();
+      const out = range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf;
+      onBytes && onBytes(out.byteLength);
+      return out;
     }, 0, range);
-  const fetchBuf = async (url, ctrl, range, onBytes) => {
-    try {
-      return await fetchBufOnce(url, ctrl, range, onBytes);
-    } catch (err) {
-      if (err.message !== "404" && err.message !== "403") throw err;
-      const variants = [];
-      try {
-        const u = new URL(url);
-        if (u.search) { const v = new URL(url); v.search = ""; variants.push(v.href); }
-        const decoded = decodeURIComponent(url);
-        if (decoded !== url) variants.push(decoded);
-      } catch {}
-      for (const v of variants) {
-        try { return await fetchBufOnce(v, ctrl, range, onBytes); } catch {}
-      }
-      throw err;
-    }
-  };
   const attr = (line, name) => {
     const m = RegExp(name + '="([^"]+)"|' + name + "=([^,]+)").exec(line);
     return m ? m[1] || m[2] : null;
@@ -514,12 +452,6 @@
   };
 
   async function parsePlaylist(url, ctrl) {
-    // 플레이리스트 URL의 토큰 쿼리를 세그먼트에도 전파 (없으면 404 나는 서버 대응)
-    const plQuery = (() => { try { return new URL(url).search; } catch { return ""; } })();
-    const absQ = (u) => {
-      const out = abs(u, url);
-      return plQuery && !out.includes("?") ? out + plQuery : out;
-    };
     const text = await fetchRetry(url, ctrl, (res) => res.text());
     if (!text.includes("EXTM3U")) fail("bad");
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
@@ -528,9 +460,9 @@
       let audioUrl = null, subUrl = null;
       for (const line of lines) {
         if (is(line, "MEDIA:") && attr(line, "TYPE") === "AUDIO" && attr(line, "URI"))
-          audioUrl = absQ(attr(line, "URI"));
+          audioUrl = abs(attr(line, "URI"), url);
         if (is(line, "MEDIA:") && attr(line, "TYPE") === "SUBTITLES" && attr(line, "URI") && !subUrl)
-          subUrl = absQ(attr(line, "URI"));
+          subUrl = abs(attr(line, "URI"), url);
       }
       let best = null, bestBw = -1;
       lines.forEach((line, idx) => {
@@ -539,7 +471,7 @@
         const next = lines[idx + 1];
         if (next && !next.startsWith("#") && bw > bestBw) {
           bestBw = bw;
-          best = absQ(next);
+          best = abs(next, url);
         }
       });
       if (!best) fail("no");
@@ -557,19 +489,19 @@
     const segs = [];
     for (const line of lines) {
       if (!line.startsWith("#")) {
-        segs.push({ u: absQ(line), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: segRange });
+        segs.push({ u: abs(line, url), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: segRange });
         if (segRange) prevEnd = segRange[1] + 1;
         segRange = null;
       } else if (is(line, "MEDIA-SEQUENCE:")) seq = +line.split(":")[1] || 0;
       else if (line.startsWith("#EXT-X-BYTERANGE:")) segRange = parseRange(line.split(":")[1], prevEnd);
       else if (is(line, "MAP:")) {
-        mapUrl = absQ(attr(line, "URI"));
+        mapUrl = abs(attr(line, "URI"), url);
         const br = attr(line, "BYTERANGE");
         mapRange = br ? parseRange(br, 0) : null;
       } else if (is(line, "KEY:")) {
         const method = attr(line, "METHOD");
         if (method === "NONE") { keyUrl = keyIv = null; }
-        else if (method === "AES-128") { keyUrl = absQ(attr(line, "URI")); keyIv = attr(line, "IV"); }
+        else if (method === "AES-128") { keyUrl = abs(attr(line, "URI"), url); keyIv = attr(line, "IV"); }
         else fail(method);
       }
     }
@@ -689,7 +621,7 @@
       tasks.push(seg);
     }
     let next = 0, done = 0, bytes = 0, shown = 0;
-    let limit = 6, active = 0, lastErr = 0;
+    const limit = 4;
     const samples = [];
     const prog = () => {
       const now = performance.now();
@@ -710,50 +642,28 @@
         done / tasks.length
       );
     };
-    const ramp = setInterval(() => {
-      if (performance.now() - lastErr > 4000 && limit < 16) { limit += 2; prog(); }
-    }, 2000);
     try {
-      await Promise.all(Array.from({ length: 16 }, async () => {
+      await Promise.all(Array.from({ length: 4 }, async () => {
         for (;;) {
           if (ctrl.signal.aborted) fail("stop");
           if (next >= tasks.length) return;
-          if (panel._paused || active >= limit) { await sleep(200); continue; }
+          if (panel._paused) { await sleep(200); continue; }
           const idx = next++;
           const seg = tasks[idx];
-          active++;
-          try {
-            for (let attempt = 0; ; attempt++) {
-              try {
-                let buf = await fetchBuf(seg.u, ctrl, seg.r, (d) => { bytes += d; prog(); });
-                if (!buf.byteLength) fail("empty");
-                const head4 = new TextDecoder().decode(buf.slice(0, 4)).toLowerCase();
-                if (head4.startsWith("<!do") || head4.startsWith("<htm")) fail("html");
-                if (seg.k) {
-                  const iv = new Uint8Array(16);
-                  (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
-                    .padStart(32, "0").slice(-32).match(/../g)
-                    .forEach((h, i) => (iv[i] = parseInt(h, 16)));
-                  buf = await crypto.subtle.decrypt(
-                    { name: "AES-CBC", iv },
-                    await (keyCache[seg.k] ||= fetchBuf(seg.k, ctrl).then((k) =>
-                      crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))
-                      .catch((e) => { delete keyCache[seg.k]; throw e; })),
-                    buf
-                  );
-                }
-                parts[idx] = new Blob([buf]);
-                break;
-              } catch (err) {
-                if (ctrl.signal.aborted || attempt >= 8) throw err;
-                lastErr = performance.now();
-                limit = Math.max(3, Math.floor(limit / 2));
-                await sleep(Math.min(15000, 1000 * 2 ** attempt) + Math.random() * 500);
-              }
-            }
-          } finally {
-            active--;
+          let buf = await fetchBuf(seg.u, ctrl, seg.r, (d) => { bytes += d; prog(); });
+          if (seg.k) {
+            const iv = new Uint8Array(16);
+            (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
+              .padStart(32, "0").slice(-32).match(/../g)
+              .forEach((h, i) => (iv[i] = parseInt(h, 16)));
+            buf = await crypto.subtle.decrypt(
+              { name: "AES-CBC", iv },
+              await (keyCache[seg.k] ||= fetchBuf(seg.k, ctrl).then((k) =>
+                crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))),
+              buf
+            );
           }
+          parts[idx] = new Blob([buf]);
           done++;
           prog();
         }
@@ -761,8 +671,6 @@
     } catch (err) {
       ctrl.abort();
       throw err;
-    } finally {
-      clearInterval(ramp);
     }
     if (ctrl.signal.aborted) fail("stop");
     const first = segs[0];
