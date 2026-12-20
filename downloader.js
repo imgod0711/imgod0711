@@ -77,7 +77,7 @@
   t.documentElement.append(f);
   const d = f.children[0];
   const h = (t) => (d.textContent = t);
-  h(p);
+  h(p + "\n[v3]");
   const y = [...f.getElementsByTagName("button")];
   const g = y[y.length - 1];
   let E;
@@ -220,6 +220,8 @@
     t.onclick = async () => {
       if (f._r) return;
       f._r = true;
+      // 재생 중인 플레이어가 대역폭을 나눠 쓰지 않게 멈춘다
+      t.querySelectorAll("video").forEach((v) => { try { v.pause(); } catch {} });
       g.hidden = false;
       const t = (E = new AbortController());
       try {
