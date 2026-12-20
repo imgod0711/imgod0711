@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v10";
+  const VER = "v11";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -303,11 +303,41 @@
     primaryBtn.disabled = true;
     primaryBtn.style.opacity = ".45";
   }
+
+  // 다운로드 중엔 잠시 뒤 작은 알약으로 접혀 영상을 가리지 않는다. 누르면 다시 펼침.
+  const mini = el("button",
+    `display:none;width:100%;min-height:40px;border:0;border-radius:12px;cursor:pointer;background:transparent;color:${C.text};font:inherit;font-size:13px;font-variant-numeric:tabular-nums;box-sizing:border-box;padding:0`,
+    "받는 중…");
+  card.append(mini);
+  let idleTimer = null;
+  const expand = () => {
+    mini.style.display = "none";
+    [head, listEl, progEl, actions].forEach((e) => (e.style.display = ""));
+    card.style.padding = "16px";
+    panel.style.width = "min(560px,calc(100vw - 24px))";
+    panel.style.opacity = "1";
+  };
+  const collapse = () => {
+    if (!panel._r) return;
+    [head, listEl, progEl, actions].forEach((e) => (e.style.display = "none"));
+    mini.style.display = "block";
+    card.style.padding = "4px 12px";
+    panel.style.width = "auto";
+    panel.style.maxWidth = "calc(100vw - 24px)";
+    panel.style.opacity = ".92";
+  };
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(collapse, 3000);
+  };
+  mini.onclick = () => { expand(); armIdle(); };
+  panel.addEventListener("pointerdown", () => { if (panel._r) armIdle(); });
   doc.documentElement.append(panel);
 
   const setStatus = (txt, frac) => {
     progEl.hidden = false;
     statusEl.textContent = txt;
+    mini.textContent = "⬇ " + txt;
     if (frac != null) barEl.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
   };
   let controller = null;
@@ -553,6 +583,7 @@
     rows.forEach((r) => (r.disabled = true));
     controller = new AbortController();
     setStatus("준비 중…", 0);
+    armIdle();
     try {
       const item = list[selected];
       if (item.type === "HLS") {
@@ -561,9 +592,11 @@
       } else {
         await downloadFile(item, controller);
       }
+      expand();
       setStatus("완료", 1);
       setTimeout(() => panel.remove(), 3000);
     } catch (err) {
+      expand();
       setStatus(err.message === "stop" ? "취소했어요" : "실패: " + err.message, null);
     } finally {
       panel._r = false;
