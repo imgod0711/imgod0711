@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.9";
+  const VER = "0.3.10";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -621,7 +621,7 @@
       tasks.push(seg);
     }
     let next = 0, done = 0, bytes = 0, shown = 0;
-    const limit = 4;
+    let limit = 3, active = 0, lastErr = 0;
     const samples = [];
     const prog = () => {
       const now = performance.now();
@@ -642,15 +642,28 @@
         done / tasks.length
       );
     };
+    const ramp = setInterval(() => {
+      if (performance.now() - lastErr > 8000 && limit < 6) { limit++; prog(); }
+    }, 4000);
     try {
-      await Promise.all(Array.from({ length: 4 }, async () => {
+      await Promise.all(Array.from({ length: 6 }, async () => {
         for (;;) {
           if (ctrl.signal.aborted) fail("stop");
           if (next >= tasks.length) return;
-          if (panel._paused) { await sleep(200); continue; }
+          if (panel._paused || active >= limit) { await sleep(200); continue; }
           const idx = next++;
           const seg = tasks[idx];
-          let buf = await fetchBuf(seg.u, ctrl, seg.r, (d) => { bytes += d; prog(); });
+          active++;
+          let buf;
+          try {
+            buf = await fetchBuf(seg.u, ctrl, seg.r, (d) => { bytes += d; prog(); });
+          } catch (err) {
+            lastErr = performance.now();
+            limit = Math.max(2, Math.floor(limit / 2));
+            throw err;
+          } finally {
+            active--;
+          }
           if (seg.k) {
             const iv = new Uint8Array(16);
             (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
@@ -671,6 +684,8 @@
     } catch (err) {
       ctrl.abort();
       throw err;
+    } finally {
+      clearInterval(ramp);
     }
     if (ctrl.signal.aborted) fail("stop");
     const first = segs[0];
