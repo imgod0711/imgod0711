@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.0";
+  const VER = "1.1.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -414,18 +414,22 @@
   card.append(mini);
   let miniFocused = false;
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
+  let morphAnim = null;
   const morph = (apply) => {
     const from = panel.offsetHeight;
-    apply();
-    const to = panel.offsetHeight;
-    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) return;
+    // 높이를 먼저 고정해 두고 내용을 바꿔야, 바뀐 높이가 한 프레임 먼저 그려져 애니메이션이 사라져 보이지 않는다
     panel.style.height = from + "px";
     panel.style.overflow = "hidden";
-    const a = panel.animate(
-      [{ height: from + "px", opacity: panel.style.opacity || "1" }, { height: to + "px", opacity: panel.style.opacity || "1" }],
-      { duration: 280, easing: "cubic-bezier(.32,.72,0,1)" }); // iOS 시트와 비슷한 감속 곡선
-    const done = () => { panel.style.height = ""; panel.style.overflow = ""; };
-    a.onfinish = done; a.oncancel = done;
+    apply();
+    const to = Math.min(card.offsetHeight, innerHeight - 24); // 패널 높이는 고정돼 있어 카드 높이가 목표값 (max-height 상한 반영)
+    const clear = () => { panel.style.height = ""; panel.style.overflow = ""; morphAnim = null; };
+    if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { clear(); return; }
+    if (morphAnim) morphAnim.cancel();
+    morphAnim = panel.animate(
+      [{ height: from + "px" }, { height: to + "px" }],
+      { duration: 280, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
+    morphAnim.onfinish = clear;
+    morphAnim.oncancel = () => { if (!morphAnim || morphAnim.playState === "idle") clear(); };
     card.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 280, easing: "ease-out" });
   };
   const expand = () => {
