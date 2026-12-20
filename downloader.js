@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.35-dev";
+  const VER = "1.0.36-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -473,13 +473,34 @@
   };
   addEventListener("keydown", onKey, true);
 
+  // 알림: 권한은 사이트별. 안드로이드 크롬은 서비스워커 경유만 되고, 없으면 조용히 넘어간다.
+  let lastNotify = 0, lastPct = -1;
+  const notify = (txt, force) => {
+    try {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      const now = Date.now();
+      if (!force && now - lastNotify < 15000) return; // 진행 알림은 15초에 한 번까지 (같은 tag로 교체됨)
+      lastNotify = now;
+      const opt = { body: txt, tag: "_dl", silent: !force };
+      const show = () => { try { new Notification(title, opt); } catch {} };
+      if (navigator.serviceWorker?.getRegistration)
+        navigator.serviceWorker.getRegistration()
+          .then((reg) => reg ? reg.showNotification(title, opt) : show())
+          .catch(show);
+      else show();
+    } catch {}
+  };
   const announce = (txt) => { // 같은 문구 반복 시에도 라이브 영역이 다시 알리게 끝 공백을 번갈아 붙임
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
   const setStatus = (txt, frac, say) => {
     progEl.hidden = false;
     statusEl.textContent = txt;
-    if (say) announce(txt); // 시작·일시정지·완료·실패만 스크린리더에 알림
+    if (say) { announce(txt); if (!/준비|일시정지/.test(txt)) notify(txt, true); } // 완료·실패·취소는 알림으로도
+    else if (panel._r && doc.hidden) { // 진행 알림은 다른 앱을 볼 때만, 10% 단위로
+      const pct = frac != null ? Math.floor(frac * 10) : null; // FILE은 비율이 없어 시간 간격으로만 제한
+      if (pct === null || pct !== lastPct) { lastPct = pct; notify(txt, false); }
+    }
     mini.textContent = "↓ " + txt; // 텍스트 화살표: 기기별 컬러 이모지 렌더링 방지
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt); // 말줄임으로 잘려도 전체 상태는 접근성 라벨에 남김
     if (frac != null) {
@@ -815,6 +836,8 @@
     if (panel._r || !list.length) return;
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
     panel._r = true;
+    lastPct = -1; lastNotify = 0;
+    try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch {} // 클릭 제스처 안에서 권한 요청 (자동 시작이면 브라우저가 무시할 수 있음)
     primaryBtn.disabled = true;
     primaryBtn.style.opacity = "1"; // disabled 기본 흐림으로 "받는 중…"이 옅어지지 않게
     primaryBtn.textContent = "받는 중…";
