@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.0.37-dev";
+  const VER = "1.0.38-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -853,20 +853,20 @@
     if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
     setStatus("준비 중…", 0, true);
     let wakeLock = null;
-    try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+    navigator.wakeLock?.request("screen").then((w) => { wakeLock = w; }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
     const onVis = async () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
       if (doc.visibilityState === "visible" && panel._r)
-        try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+        navigator.wakeLock?.request("screen").then((w) => { wakeLock = w; }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
     };
     doc.addEventListener("visibilitychange", onVis);
 
     // 무음 오디오 재생으로 페이지가 얼지 않게 유지 (백그라운드 꼼수)
     let keepAlive = null, keepAliveUrl = null, prevMetadata = null, metadataSet = false;
     try {
-      const sr = 8000, secs = 2;
+      const sr = 8000, secs = 10; // 미디어 바는 5초 넘는 미디어에만 뜸
       const buf = new Int16Array(sr * secs);
       for (let i = 0; i < buf.length; i++)
-        buf[i] = Math.sin((2 * Math.PI * 30 * i) / sr) * 30; // 거의 안 들리는 저음
+        buf[i] = Math.sin((2 * Math.PI * 25 * i) / sr) * 3000; // 신호는 크지만 25Hz라 폰 스피커로는 안 들림 (무음이면 미디어 바가 안 뜸)
       const wav = new DataView(new ArrayBuffer(44 + buf.length * 2));
       const wstr = (off, str) => { for (let i = 0; i < str.length; i++) wav.setUint8(off + i, str.charCodeAt(i)); };
       wstr(0, "RIFF"); wav.setUint32(4, 36 + buf.length * 2, true); wstr(8, "WAVEfmt ");
@@ -878,7 +878,7 @@
       keepAliveUrl = URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" }));
       keepAlive = new Audio(keepAliveUrl);
       keepAlive.loop = true;
-      keepAlive.volume = 0.01;
+      keepAlive.volume = 1; // 볼륨을 낮추면 무음으로판정돼 미디어 바가 안 뜸
       await keepAlive.play();
       if ("mediaSession" in navigator) {
         prevMetadata = navigator.mediaSession.metadata;
@@ -886,6 +886,10 @@
         metadataSet = true;
         mediaOn = true;
         panel._mediaToken = (panel._mediaToken || 0) + 1; // 이전 다운로드의 지연 정리가 이 표시를 지우지 않게
+        try { // 미디어 바 재생/일시정지 버튼을 다운로드 일시정지/재개에 연결
+          navigator.mediaSession.setActionHandler("pause", () => { if (!panel._paused) pauseBtn.click(); keepAlive.play().catch(() => {}); });
+          navigator.mediaSession.setActionHandler("play", () => { if (panel._paused) pauseBtn.click(); keepAlive.play().catch(() => {}); });
+        } catch {}
       }
     } catch { keepAlive = null; }
     const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
@@ -900,8 +904,10 @@
         if (panel._mediaToken !== token) return; // 새 다운로드가 시작됐으면 건드리지 않음
         if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; }
         if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
-        if (metadataSet && "mediaSession" in navigator)
+        if (metadataSet && "mediaSession" in navigator) {
           navigator.mediaSession.metadata = prevMetadata; // 사이트 원래 값 복원
+          try { navigator.mediaSession.setActionHandler("pause", null); navigator.mediaSession.setActionHandler("play", null); } catch {}
+        }
       };
       if (metadataSet) setTimeout(stopMedia, 10000); // 완료·실패 문구가 미디어 바에 잠시 남게
       else stopMedia();
