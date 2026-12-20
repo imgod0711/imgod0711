@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "v27";
+  const VER = "v28";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -626,7 +626,9 @@
     return { segs: video, audio, subs: null };
   }
 
+  let savedBytes = 0;
   const saveBlob = (parts, ext, suffix = "") => {
+    savedBytes += parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
     const a = doc.createElement("a");
     a.href = URL.createObjectURL(new Blob(parts));
     a.download = location.hostname.replace(/^www\./, "") + "_" +
@@ -938,6 +940,7 @@
     actions.style.flexDirection = "column";
     rows.forEach((r) => (r.disabled = true));
     controller = new AbortController();
+    savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
     const savedTime = videoEl ? videoEl.currentTime : 0;
     setStatus("준비 중…", 0);
@@ -994,7 +997,7 @@
         [...selected].forEach((i) => doneHist.add(histKey(list[i].u)));
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
-      setStatus("완료", 1);
+      setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1);
       setTimeout(() => panel.remove(), 3000);
     } catch (err) {
       expand();
