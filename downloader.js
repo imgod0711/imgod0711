@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.3-dev";
+  const VER = "1.1.4-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -430,7 +430,7 @@
     if (morphAnim) { const prev = morphAnim; morphAnim = null; prev.oncancel = null; prev.cancel(); }
     morphAnim = panel.animate(
       [{ height: from + "px" }, { height: to + "px" }],
-      { duration: 280, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
+      { duration: 340, easing: "cubic-bezier(.32,.72,0,1)", fill: "backwards" }); // iOS 시트와 비슷한 감속 곡선
     morphAnim.onfinish = clear;
     morphAnim.oncancel = clear;
     card.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 280, easing: "ease-out" });
@@ -463,14 +463,19 @@
   };
   mini.onclick = (e) => { expand(); miniFocused = false; if (!e.detail) pauseBtn.focus(); }; // 키보드 펼침 시 포커스 유지
   doc.documentElement.append(panel);
+  let scrollTimer = null;
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
       removeEventListener("scroll", onScroll, { capture: true });
       return;
     }
     if (e.composedPath && e.composedPath().includes(panel)) return; // 패널 내부 스크롤 제외
-    if (panel._r) collapse();
-    else { removeEventListener("scroll", onScroll, { capture: true }); panel.remove(); }
+    if (panel._r) {
+      // 스크롤 중에는 메인 스레드 애니메이션 프레임이 밀려 축소가 순간이동처럼 보인다.
+      // 스크롤이 멈춘 뒤 접어야 애니메이션이 제대로 그려진다.
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(collapse, 150);
+    } else { removeEventListener("scroll", onScroll, { capture: true }); panel.remove(); }
   };
   addEventListener("scroll", onScroll, { passive: true, capture: true });
   const onKey = (e) => {
