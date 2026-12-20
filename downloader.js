@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.1.12-dev";
+  const VER = "1.1.14-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -493,7 +493,7 @@
   addEventListener("keydown", onKey, true);
 
   // 미디어 바: 무음 오디오가 만드는 미디어 세션 표시를 진행 상태로 바꾼다 (알림 권한 불필요).
-  let mediaOn = false, lastMedia = 0, barAnim = null;
+  let mediaOn = false, lastMedia = 0, barAnim = null, lastFrac = null;
   const mediaBar = (txt, frac, force) => {
     if (!mediaOn || !("mediaSession" in navigator)) return;
     const now = Date.now();
@@ -515,6 +515,7 @@
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
   const setStatus = (txt, frac, say) => {
+    if (frac != null) lastFrac = frac;
     progEl.hidden = false;
     statusEl.textContent = txt;
     if (say) announce(txt);
@@ -573,6 +574,7 @@
       const retryable = timeout?.aborted || err.name === "TypeError" ||
         /^(408|429|5\d\d)$/.test(err.message || "");
       if (retryable && attempt < 8) {
+        if (!panel._paused) setStatus(`연결 재시도 중 (${attempt + 1}/8)`, lastFrac);
         await sleep(Math.min(1000 * 2 ** attempt, 15000));
         if (ctrl.signal.aborted) fail("stop");
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
@@ -747,6 +749,7 @@
   }
 
   let savedBytes = 0;
+  const resumeCache = new Map(); // 실패 시 받은 세그먼트를 들고 있다가 같은 후보 재시도 때 이어받기
   const saveBlob = (parts, ext, suffix = "") => {
     const total = parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
     if (!total) fail("empty"); // 빈 파일을 저장하고 "완료"로 표시하지 않게
@@ -766,15 +769,19 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
 
-  async function downloadHls(segs, ctrl, suffix = "") {
-    const tasks = [], parts = [], keyCache = {};
+  async function downloadHls(segs, ctrl, suffix = "", cacheKey = "") {
+    const tasks = [], keyCache = {};
     let lastMap = null;
     for (const seg of segs) {
       const mapKey = seg.m + seg.mr;
       if (seg.m && mapKey !== lastMap) { tasks.push({ u: seg.m, r: seg.mr }); lastMap = mapKey; }
       tasks.push(seg);
     }
-    let next = 0, done = 0, bytes = 0, shown = 0;
+    const cached = cacheKey && resumeCache.get(cacheKey);
+    const parts = cached && cached.length === tasks.length ? cached : new Array(tasks.length);
+    let next = 0, done = parts.filter(Boolean).length,
+      bytes = parts.reduce((sum, part) => sum + (part ? part.size : 0), 0), shown = 0;
+    if (done) setStatus(`이어받기 · ${done}/${tasks.length}부터 계속`, done / tasks.length, true);
     let limit = 3, active = 0, lastErr = 0;
     const samples = [];
     const prog = () => {
@@ -807,6 +814,7 @@
           if (next >= tasks.length) return;
           if (panel._paused || active >= limit) { await sleep(200); continue; }
           const idx = next++;
+          if (parts[idx]) continue; // 이어받기: 이미 받은 세그먼트 건너뜀
           const seg = tasks[idx];
           active++;
           let buf;
@@ -839,12 +847,14 @@
         }
       }));
     } catch (err) {
+      if (cacheKey) resumeCache.set(cacheKey, parts); // 실패해도 받은 만큼 보관
       ctrl.abort();
       throw err;
     } finally {
       clearInterval(ramp);
     }
-    if (ctrl.signal.aborted) fail("stop");
+    if (ctrl.signal.aborted) { if (cacheKey) resumeCache.set(cacheKey, parts); fail("stop"); }
+    if (cacheKey) resumeCache.delete(cacheKey);
     const first = segs[0];
     const ext = /\.vtt/i.test(first.u) ? ".vtt"
       : "." + (first.m || /\.(m4s|mp4)/i.test(first.u) ? "mp4" : "ts");
@@ -960,9 +970,9 @@
           const { segs, audio, subs } = item.type === "HLS"
             ? await parsePlaylist(item.u, controller)
             : await parseDash(item.u, controller);
-          await downloadHls(segs, controller, tag);
-          if (audio) await downloadHls(audio, controller, tag + "_a");
-          if (subs) await downloadHls(subs, controller, tag + "_sub");
+          await downloadHls(segs, controller, tag, item.u + tag);
+          if (audio) await downloadHls(audio, controller, tag + "_a", item.u + tag + "_a");
+          if (subs) await downloadHls(subs, controller, tag + "_sub", item.u + tag + "_sub");
         } else {
           await downloadFile(item, controller, tag);
         }
