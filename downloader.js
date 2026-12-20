@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "0.3.4";
+  const VER = "0.3.5";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -430,6 +430,7 @@
     arm();
     try {
       const res = await fetch(url, {
+        credentials: "include",
         priority: "high",
         signal: AbortSignal.any([ctrl.signal, inner.signal]),
         headers: range ? { Range: "bytes=" + range.join("-") } : undefined,
@@ -869,8 +870,8 @@
       return;
     } catch (err) {
       if (ctrl.signal.aborted || err.message === "stop") fail("stop");
-      if (err.message !== "worker") throw err;
-      // 워커 생성 자체가 막힌 경우에만 아래 메인 스레드 경로로 폴백
+      if (!["worker", "403", "404", "CORS"].includes(err.message)) throw err;
+      // 워커 생성 실패/Referer·쿠키 차이로 거부되면 메인 스레드 경로로 폴백
     }
     let next = 0, done = 0, bytes = 0, shown = 0;
     let limit = 6, active = 0, lastErr = 0;
