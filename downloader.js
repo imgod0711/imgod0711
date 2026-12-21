@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.4-dev";
+  const VER = "2.2.7-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -884,7 +884,7 @@
   // 축소 패널은 줄글 대신 큰 퍼센트 + 작은 상세 + 진행 바
   const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
   const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "↓ 받는 중…");
-  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`);
+  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;column-gap:8px;row-gap:1px;box-sizing:border-box`); // 정보 2열
   const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;text-align:right;line-height:1.05;white-space:pre-line;box-sizing:border-box`, "두 번 눌러\n패널 열기");
   miniRow.append(miniPct, miniDetail, miniHint);
   const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
@@ -1055,8 +1055,11 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
-      .sort((a, b) => (/남은/.test(b) ? 1 : 0) - (/남은/.test(a) ? 1 : 0)).join(" · "); // 축소 패널에도 받은 양/전체 양·남은 시간·속도 (남은 시간이 잘리지 않게 앞)
+    const rank = (part) => /^영상/.test(part) ? 0 : /남은/.test(part) ? 3 : /[KM]B\/s/.test(part) ? 2 : 1;
+    const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
+      .sort((a, b) => rank(a) - rank(b)); // 윗줄 영상·받은 양, 아랫줄 속도·남은 시간
+    if (!retrying && miniParts.length && !/^영상/.test(miniParts[0])) miniParts.unshift(""); // 영상 개수 없으면 윗줄 왼쪽 비움
+    miniDetail.replaceChildren(...miniParts.map((part) => el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box", part)));
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
@@ -1506,7 +1509,12 @@
   };
 
   const fmtSize = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" : (n / 1048576).toFixed(1) + "MB"; // 크면 GB
-  const fmtEta = (sec) => "남은 " + Math.floor(sec / 3600) + ":" + String(Math.floor(sec / 60) % 60).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
+  let etaSmooth = 0; // 남은 시간 보정: 속도 출렁임에 숫자가 뛰지 않게 천천히 따라간다
+  const fmtEta = (sec) => {
+    etaSmooth = !etaSmooth ? sec : etaSmooth * .85 + sec * .15;
+    const shown = etaSmooth > 60 ? Math.ceil(etaSmooth / 5) * 5 : Math.ceil(etaSmooth); // 1분 넘으면 5초 단위
+    return "남은 " + Math.floor(shown / 3600) + ":" + String(Math.floor(shown / 60) % 60).padStart(2, "0") + ":" + String(shown % 60).padStart(2, "0");
+  };
   const fmtSpeed = (mbps) => mbps < 1 ? Math.round(mbps * 1024) + "KB/s" : mbps.toFixed(1) + "MB/s"; // 느리면 KB/s가 변화가 잘 보인다
   async function downloadHls(segs, ctrl, suffix = "", cacheKey = "") {
     const tasks = [], keyCache = {};
@@ -1748,6 +1756,7 @@
         const item = list[vidQueue.shift()];
         items.push(item);
         vidLabel = vidQueued.size > 1 ? `영상 ${n + 1}/${vidQueued.size}` : "";
+        etaSmooth = 0; // 새 영상마다 보정 초기화
         const tag = vidQueued.size > 1 ? "_" + (n + 1) : "";
         try {
           if (item.type === "HLS" || item.type === "DASH") {
