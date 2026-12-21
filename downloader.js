@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.23-dev";
+  const VER = "1.2.24-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -365,6 +365,19 @@
   selNoneBtn.onclick = () => { selected.clear(); refreshSelection(); };
   selRow.append(selAllBtn, selNoneBtn);
   if (list.length > 1) card.insertBefore(selRow, listEl);
+  const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
+    try {
+      const r = await fetch(c.u, { method: "HEAD" });
+      if (r.ok) return true;
+      if (r.status === 403 || r.status === 404) return false;
+    } catch {}
+    try {
+      const r = await fetch(c.u, { headers: { Range: "bytes=0-1023" } });
+      if (!r.ok && r.status !== 206) return false;
+      if (c.type === "HLS") return (await r.text()).includes("#EXTM3U");
+      return true;
+    } catch { return false; }
+  };
   const rows = list.map((c, idx) => {
     const b = el("button", rowCss(idx === 0));
     b.setAttribute("role", "checkbox");
@@ -406,6 +419,15 @@
     };
     listEl.append(b);
     return b;
+  });
+  rows.forEach((r, i) => { // 다운로드 가능 여부 표시, 불가 후보는 선택 해제
+    probeCand(list[i]).then((ok) => {
+      const meta = r.querySelector("b");
+      if (meta && !/다운로드 (가능|불가)/.test(meta.textContent))
+        meta.textContent += ok ? " · 다운로드 가능" : " · 다운로드 불가";
+      if (!ok && selected.has(i) && !panel._r) { selected.delete(i); refreshSelection(); }
+      if (!ok) r.style.opacity = ".55";
+    });
   });
 
   const progEl = el("div", "margin-top:14px;box-sizing:border-box");
@@ -1259,5 +1281,7 @@
       rows.forEach((r) => { r.disabled = false; r.style.opacity = ""; });
     }
   };
-  if (list.length === 1 && !doneHist.has(histKey(list[0].u))) primaryBtn.click(); // 후보 1개면 바로 시작 (받은 건 제외)
+  if (list.length === 1 && !doneHist.has(histKey(list[0].u))) {
+    probeCand(list[0]).then((ok) => { if (ok) primaryBtn.click(); }); // 받을 수 있을 때만 자동 시작
+  }
 })();
