@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.0";
+  const VER = "2.2.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -358,7 +358,7 @@
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const rowCss = (on) =>
-    "position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:60px;flex:none;padding:4px 10px;border-radius:12px;font-size:13px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:8px;text-align:left;min-height:60px;flex:none;padding:4px 6px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -474,7 +474,7 @@
       : (idx === 0 && videoEl && videoEl.videoWidth ? `${videoEl.videoWidth}×${videoEl.videoHeight}` : ""); // 해상도는 n×n 형식
     const ext = c.type === "FILE" ? fileExt(c.u) :
       c.type === "DASH" ? "mp4" : "ts";
-    const fileName = ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "." + ext;
+    const fileName = title + "." + ext; // 항목 표시에서 도메인 제외 (저장 파일명은 도메인_제목 유지)
     const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
     meta.append(
       el("b", wrap + ";font-size:13px;font-weight:600", fileName),
@@ -484,7 +484,7 @@
     );
     if (thumbSrc) {
       const thumb = el("img",
-        "width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        "width:112px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.decoding = "async";
       let thumbTry = 0;
@@ -492,7 +492,7 @@
         thumbTry++;
         if (thumbTry < thumbSrcs.length) { thumb.src = thumbSrcs[thumbTry]; return; }
         const ph = el("span",
-          `width:96px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
+          `width:112px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
           "▶\uFE0E");
         thumb.replaceWith(ph);
       };
@@ -530,7 +530,7 @@
       b.append(check, thumb, meta);
     } else {
       const ph = el("span",
-        `width:96px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
+        `width:112px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
         "▶\uFE0E");
       b.append(check, ph, meta);
     }
@@ -757,7 +757,7 @@
         `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
         "●");
       const thumb = el("img",
-        "width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        "width:112px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
       thumb.onerror = () => { // 진짜 이미지가 아니면 목록에서 제외
@@ -786,7 +786,7 @@
       const resEl = el("small", wrap + `;font-size:11px;color:${C.sub}`, "해상도 확인 중");
       meta.append(
         el("b", wrap + ";font-size:13px;font-weight:600",
-          ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "_" + (i + 1) + "." + iExt),
+          title + "_" + (i + 1) + "." + iExt),
         resEl,
         el("small", wrap + `;font-size:11px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음")
       );
