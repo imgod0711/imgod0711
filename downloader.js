@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.5-dev";
+  const VER = "1.2.7-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -143,8 +143,7 @@
     if (cancelled) return;
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
-  const nonAd = allCands.filter((c) => !c.ad);
-  const list = (nonAd.length ? nonAd : allCands).slice(0, 9); // 광고 후보 숨김 (전부 광고면 유지)
+  const list = allCands.slice(0, 9); // 광고 후보도 숨기지 않고 전부 표시 (점수 순서는 유지)
 
   // ================= 제목 찾기 =================
   const titles = new Map();
@@ -334,6 +333,33 @@
   const thumbSrc = // 모든 행이 같은 썸네일이라 행마다 다시 찾지 않는다
     (videoEl && videoEl.poster) ||
     (doc.querySelector('meta[property="og:image"]') || {}).content || "";
+  let multiMode = true;
+  const refreshSelection = () => {
+    rows.forEach((r, i) => {
+      const on = selected.has(i);
+      r.setAttribute("aria-checked", on ? "true" : "false");
+      r.style.cssText = rowCss(on);
+      r.firstChild.style.visibility = on ? "visible" : "hidden";
+    });
+    primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
+    primaryBtn.disabled = !selected.size;
+    primaryBtn.style.opacity = selected.size ? "1" : ".45";
+  };
+  const multiBtn = el("button",
+    `margin-top:10px;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
+    "다중 선택 켜짐");
+  multiBtn.setAttribute("aria-pressed", "true");
+  multiBtn.onclick = () => {
+    multiMode = !multiMode;
+    multiBtn.textContent = multiMode ? "다중 선택 켜짐" : "하나만 선택";
+    multiBtn.setAttribute("aria-pressed", multiMode ? "true" : "false");
+    if (!multiMode && selected.size > 1) { // 하나만 모드로 바꾸면 첫 선택만 남김
+      const first = Math.min(...selected);
+      selected.clear(); selected.add(first);
+      refreshSelection();
+    }
+  };
+  if (list.length > 1) card.insertBefore(multiBtn, listEl);
   const rows = list.map((c, idx) => {
     const b = el("button", rowCss(idx === 0));
     b.setAttribute("role", "checkbox");
@@ -352,7 +378,7 @@
       : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
     meta.append(
       el("b", "display:block;font-size:15px;font-weight:600;box-sizing:border-box",
-        `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}${doneHist.has(histKey(c.u)) ? " · 받음" : ""}`),
+        `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}${c.ad ? " · 광고 추정" : ""}${doneHist.has(histKey(c.u)) ? " · 받음" : ""}`),
       el("small",
         `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
         host)
@@ -370,14 +396,12 @@
       b.append(check, meta);
     }
     b.onclick = () => {
-      if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
-      const on = selected.has(idx);
-      b.setAttribute("aria-checked", on ? "true" : "false");
-      b.style.cssText = rowCss(on);
-      b.firstChild.style.visibility = on ? "visible" : "hidden";
-      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
-      primaryBtn.disabled = !selected.size;
-      primaryBtn.style.opacity = selected.size ? "1" : ".45";
+      if (multiMode) {
+        if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
+      } else {
+        selected.clear(); selected.add(idx); // 하나만 선택 모드
+      }
+      refreshSelection();
     };
     listEl.append(b);
     return b;
@@ -470,7 +494,7 @@
   const expand = () => {
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
-    const old = [head, listEl, progEl, actions];
+    const old = [head, multiBtn, listEl, progEl, actions];
     const from = panel.offsetHeight;
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
     progEl.hidden = false; progEl.style.opacity = "1";
@@ -506,7 +530,7 @@
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
-    const old = [head, listEl, progEl, actions];
+    const old = [head, multiBtn, listEl, progEl, actions];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
