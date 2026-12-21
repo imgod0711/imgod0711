@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.1.0";
+  const VER = "2.1.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1643,14 +1643,18 @@
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
-    // 다운로드 중엔 페이지 영상이 계속 불러오지 않게 멈춰 회선을 아낀다
-    doc.querySelectorAll("video").forEach((v) => { try { v.pause(); v.preload = "none"; } catch {} });
-    let suspended = null;
-    if (videoEl && videoEl.getAttribute("src") && !videoEl.currentSrc.startsWith("blob:")) {
-      // blob(MSE) 플레이어는 주소를 떼면 복구가 안 돼 일시정지만, 일반 영상은 로딩 자체를 끊고 끝나면 되돌린다
-      suspended = { src: videoEl.getAttribute("src"), time: videoEl.currentTime };
-      try { videoEl.removeAttribute("src"); videoEl.load(); } catch { suspended = null; }
-    }
+    // 다운로드 중엔 페이지의 모든 영상이 계속 불러오지 않게 멈춰 회선을 아낀다
+    const suspended = [];
+    doc.querySelectorAll("video").forEach((v) => {
+      try {
+        v.pause(); v.preload = "none";
+        // blob(MSE) 플레이어는 주소를 떼면 복구가 안 돼 일시정지만, 일반 영상은 로딩 자체를 끊고 끝나면 되돌린다
+        if (v.getAttribute("src") && !v.currentSrc.startsWith("blob:")) {
+          suspended.push({ v, src: v.getAttribute("src"), time: v.currentTime });
+          v.removeAttribute("src"); v.load();
+        }
+      } catch {}
+    });
     barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
@@ -1781,13 +1785,13 @@
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
     } finally {
       panel._cleanup?.();
-      if (suspended && videoEl) {
+      suspended.forEach(({ v, src, time }) => {
         try {
-          videoEl.setAttribute("src", suspended.src);
-          videoEl.load();
-          videoEl.addEventListener("loadedmetadata", () => { try { videoEl.currentTime = suspended.time; } catch {} }, { once: true });
+          v.setAttribute("src", src);
+          v.load();
+          v.addEventListener("loadedmetadata", () => { try { v.currentTime = time; } catch {} }, { once: true });
         } catch {}
-      }
+      });
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
