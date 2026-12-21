@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.48-dev";
+  const VER = "2.0.49-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -845,7 +845,7 @@
   const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
   const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "↓ 받는 중…");
   const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`);
-  const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;box-sizing:border-box`, "패널 열기");
+  const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;text-align:right;line-height:1.25;white-space:pre-line;box-sizing:border-box`, "두 번 눌러\n패널 열기");
   miniRow.append(miniPct, miniDetail, miniHint);
   const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
   const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:2px;box-sizing:border-box`);
