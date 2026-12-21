@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.9";
+  const VER = "1.2.10-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -448,10 +448,38 @@
   card.append(actions);
 
   if (!list.length) {
+    // 후보 주소가 없는 영상(blob/MSE, 실시간 스트림 등)은 재생 화면을 녹화해 저장
+    const canRecord = videoEl && videoEl.captureStream && typeof MediaRecorder !== "undefined";
     listEl.append(el("div", `font-size:15px;color:${C.sub};padding:12px 2px;box-sizing:border-box`,
-      "재생을 시작한 뒤 다시 눌러보세요."));
-    primaryBtn.disabled = true;
-    primaryBtn.style.opacity = ".45";
+      canRecord ? "직접 받을 주소를 찾지 못했어요. 재생하면서 녹화할 수 있어요 (실시간으로 걸립니다)."
+        : "재생을 시작한 뒤 다시 눌러보세요."));
+    if (canRecord) {
+      primaryBtn.textContent = "재생 녹화 시작";
+      let rec = null;
+      primaryBtn.onclick = () => {
+        if (rec && rec.state === "recording") { rec.stop(); return; }
+        try {
+          const chunks = [];
+          rec = new MediaRecorder(videoEl.captureStream());
+          rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+          rec.onstop = () => {
+            primaryBtn.textContent = "재생 녹화 시작";
+            const total = chunks.reduce((a, c) => a + c.size, 0);
+            if (total) { saveBlob(chunks, ".webm"); setStatus(`완료 · ${(total / 1048576).toFixed(1)}MB`, 1, true); }
+            else setStatus("실패 · 녹화된 내용이 없어요 (DRM 영상일 수 있어요)", null, true);
+          };
+          videoEl.play().catch(() => {});
+          rec.start(1000);
+          primaryBtn.textContent = "녹화 중지하고 저장";
+          setStatus("녹화 중… 끝나면 중지를 누르세요", null, true);
+        } catch {
+          setStatus("실패 · 이 영상은 녹화할 수 없어요 (DRM 영상일 수 있어요)", null, true);
+        }
+      };
+    } else {
+      primaryBtn.disabled = true;
+      primaryBtn.style.opacity = ".45";
+    }
   }
 
   // 다운로드 중엔 잠시 뒤 작은 알약으로 접혀 영상을 가리지 않는다. 누르면 다시 펼침.
