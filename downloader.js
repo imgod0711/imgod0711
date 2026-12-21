@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.61-dev";
+  const VER = "2.1.0";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -427,7 +427,7 @@
         while (head.length < 16384) {
           const { done, value } = await reader.read();
           if (done) break;
-          // 청크 하나가 수 MB일 수 있어 필요한 만큼만 디코딩한다 (Range 무시 서버·동시 확인 50개에서 메모리 급증 방지)
+          // 청크 하나가 수 MB일 수 있어 필요한 만큼만 디코딩한다 (Range 무시 서버·동시 확인에서 메모리 급증 방지)
           head += dec.decode(value.subarray(0, Math.max(0, 16384 - head.length)), { stream: true });
         }
         try { await reader.cancel(); } catch {}
@@ -1519,7 +1519,7 @@
       if (performance.now() - lastErr > 8000 && limit < 8) { limit++; prog(); }
     }, 4000);
     try {
-      await Promise.all(Array.from({ length: 6 }, async () => {
+      await Promise.all(Array.from({ length: 8 }, async () => { // 동시 상한 8과 맞춤
         for (;;) {
           if (ctrl.signal.aborted) fail("stop");
           if (next >= tasks.length) return;
