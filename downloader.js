@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.58-dev";
+  const VER = "1.2.59-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -403,15 +403,16 @@
     const resHint = resM
       ? (resM[2] ? `${resM[1]}×${resM[2]}` : `${resM[1]}p`)
       : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
+    const ext = c.type === "FILE" ? (c.u.match(/\.(mp4|webm|mov|m4v)/i)?.[1] || "mp4") :
+      c.type === "DASH" ? "mp4" : "ts";
+    const fileName = ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "." + ext;
+    const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
     meta.append(
-      el("b", "display:block;max-width:100%;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box",
-        title),
-      el("small",
-        `display:block;font-size:13px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
-        `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}`),
-      el("small",
-        `display:block;font-size:13px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
-        doneHist.has(histKey(c.u)) ? "받음" : "안 받음")
+      el("b", wrap + ";font-size:15px;font-weight:600", fileName),
+      el("small", wrap + `;font-size:13px;color:${C.sub}`,
+        `파일형식 ${ext.toUpperCase()}${resHint ? " · 해상도 " + resHint : ""}`),
+      el("small", wrap + `;font-size:13px;color:${C.sub}`,
+        doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음")
     );
     if (thumbSrc) {
       const thumb = el("img",
