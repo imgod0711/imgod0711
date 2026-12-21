@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.29-dev";
+  const VER = "1.2.30-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -281,7 +281,7 @@
   panel.style.colorScheme = dark ? "dark" : "light"; // 패널 테마와 스크롤바 등 시스템 렌더링 색을 맞춤 (사이트 테마와 달라도 패널 안은 일관)
   const root = panel.attachShadow({ mode: "open" });
   const card = el("div",
-    "box-sizing:border-box;direction:ltr;text-align:left;-webkit-text-size-adjust:100%;text-size-adjust:100%;" + // iOS 가로 모드 텍스트 자동 확대가 패널 레이아웃을 깨지 않게
+    "box-sizing:border-box;direction:ltr;text-align:left;overflow-wrap:anywhere;word-break:break-word;max-width:100%;-webkit-text-size-adjust:100%;text-size-adjust:100%;" + // iOS 가로 모드 텍스트 자동 확대가 패널 레이아웃을 깨지 않게
     "font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
     `color:${C.text};background:linear-gradient(135deg,rgba(255,255,255,${dark ? ".14" : ".45"}),rgba(255,255,255,0) 42%),${C.bg};` +
     `-webkit-backdrop-filter:${panelBlur};backdrop-filter:${panelBlur};` +
@@ -400,13 +400,13 @@
       `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box`,
       "✓\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
     check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
-    const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
+    const meta = el("span", "flex:1;min-width:0;overflow:hidden;box-sizing:border-box");
     const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
     const resHint = resM
       ? (resM[2] ? `${resM[1]}×${resM[2]}` : `${resM[1]}p`)
       : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
     meta.append(
-      el("b", "display:block;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box",
+      el("b", "display:block;max-width:100%;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box",
         `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}${c.ad ? " · 광고 추정" : ""}${doneHist.has(histKey(c.u)) ? " · 받음" : ""}`),
       el("small",
         `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
