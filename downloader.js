@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.26-dev";
+  const VER = "1.2.27-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -353,17 +353,19 @@
       r.style.cssText = rowCss(on);
       r.firstChild.style.visibility = on ? "visible" : "hidden";
     });
+    if (typeof selRow !== "undefined") selRow.textContent = selected.size >= list.length ? "전체 해제" : "전체 선택";
     primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
     primaryBtn.disabled = !selected.size;
     primaryBtn.style.opacity = selected.size ? "1" : ".45";
   };
-  const selRow = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
-  const selBtnCss = `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`;
-  const selAllBtn = el("button", selBtnCss, "전체 선택");
-  const selNoneBtn = el("button", selBtnCss, "전체 해제");
-  selAllBtn.onclick = () => { list.forEach((_, i) => selected.add(i)); refreshSelection(); };
-  selNoneBtn.onclick = () => { selected.clear(); refreshSelection(); };
-  selRow.append(selAllBtn, selNoneBtn);
+  const selRow = el("button",
+    `margin-top:10px;min-height:32px;width:100%;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
+    "전체 선택");
+  selRow.onclick = () => {
+    if (selected.size >= list.length) selected.clear();
+    else list.forEach((_, i) => selected.add(i));
+    refreshSelection();
+  };
   if (list.length > 1) card.insertBefore(selRow, listEl);
   const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
     try {
