@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.1.1-dev";
+  const VER = "2.1.1";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
