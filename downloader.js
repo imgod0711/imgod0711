@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.18-dev";
+  const VER = "1.2.19-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -450,13 +450,14 @@
     "이미지 추출");
   let imgShown = false;
   const selectedImgs = new Set();
+  let imgCount = 0; // 이미지 파일명 중복 방지
   const saveImg = async (u) => {
     try {
       const r = await fetch(u);
       if (!r.ok) throw 0;
       const buf = await r.arrayBuffer();
       const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
-      saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), "_img");
+      saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), `_img${++imgCount}`);
     } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
   };
   imgBtn.onclick = () => {
