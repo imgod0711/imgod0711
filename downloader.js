@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.32-dev";
+  const VER = "1.2.33-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -420,7 +420,12 @@
       thumb.alt = "";
       thumb.loading = "lazy"; // 목록 스크롤 밖 썸네일은 늦게 로드 (src보다 먼저 지정)
       thumb.decoding = "async"; // 디코딩이 패널 표시를 막지 않게
-      thumb.onerror = () => thumb.remove();
+      thumb.onerror = () => { // 썸네일 로드 실패 시 자리 표시로 교체
+        const ph = el("span",
+          `width:64px;height:36px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
+          "▶\uFE0E");
+        thumb.replaceWith(ph);
+      };
       thumb.src = thumbSrc;
       b.append(check, thumb, meta);
     } else {
