@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.12-dev";
+  const VER = "2.2.13-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -357,9 +357,9 @@
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
-  const thumbCss = "width:112px;height:54px;border-radius:8px;flex:none;box-sizing:border-box";
+  const thumbCss = "width:112px;height:60px;border-radius:8px;flex:none;box-sizing:border-box";
   const rowCss = (on) =>
-    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:4px;border-radius:12px;font-size:13px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:0 4px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
