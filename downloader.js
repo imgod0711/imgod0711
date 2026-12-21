@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.20-dev";
+  const VER = "1.2.21-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1208,13 +1208,13 @@
       const failed = results.find((r) => r.status === "rejected" && r.reason?.message !== "stop")
         || results.find((r) => r.status === "rejected"); // 중단된 쪽이 아닌 실제 실패 원인을 보고
       if (failed) throw failed.reason;
-      expand();
       try {
         // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
         [...selected].forEach((i) => { const k = histKey(list[i].u); doneHist.delete(k); doneHist.add(k); });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
       setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
+      collapse(); // 완료 후엔 다운로드 전처럼 축소 패널로
     } catch (err) {
       expand();
       const ERRMSG = {
