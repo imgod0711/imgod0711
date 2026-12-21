@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.50-dev";
+  const VER = "2.0.61-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -162,7 +162,7 @@
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
   const nonAd = allCands.filter((c) => !c.ad); // 광고·프리뷰 후보 제외 (전부 광고면 유지)
-  const list = (nonAd.length ? nonAd : allCands).slice(0, 50);
+  const list = nonAd.length ? nonAd : allCands; // 전부 표시
 
   // ================= 제목 찾기 =================
   const titles = new Map();
@@ -446,8 +446,14 @@
     } catch { return false; }
     })(); } finally { clearTimeout(timer); }
   };
+  const textCache = new Map(); // 선택하는 순간 목록 파일을 미리 읽어 "준비 중" 구간을 줄인다
+  const prefetchText = (c) => {
+    if (!c || (c.type !== "HLS" && c.type !== "DASH") || textCache.has(c.u)) return;
+    textCache.set(c.u, fetch(c.u).then((r) => r.ok ? r.text() : null).catch(() => null));
+  };
   let thumbQueue = Promise.resolve(); // 장면 캡처를 한 번에 하나씩만: 전부 동시에 영상을 불러오면 느린 회선에서 다운로드와 경쟁한다
   const queueThumb = (fn) => { thumbQueue = thumbQueue.then(() => panel._r ? null : fn()).catch(() => {}); };
+  if (list.length === 1) prefetchText(list[0]);
   const rows = list.map((c, idx) => {
     const b = el("div", rowCss(list.length === 1 && idx === 0));
     b.setAttribute("role", "checkbox");
@@ -527,7 +533,7 @@
     }
     b.onclick = () => {
       if (panel._r) return; // div 행은 disabled가 안 먹어 받는 중 선택 변경을 직접 막음
-      if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
+      if (selected.has(idx)) selected.delete(idx); else { selected.add(idx); prefetchText(c); }
       refreshSelection();
     };
     b.tabIndex = 0; // div 행도 키보드(Enter/Space)로 선택 가능하게
@@ -537,7 +543,17 @@
     listEl.append(b);
     return b;
   });
-  Promise.all(list.map((c) => list.length === 1 ? Promise.resolve(true) : probeCand(c))).then((oks) => { // 가능한 후보만 표시 (단일은 바로 시작)
+  (async () => { // 확인은 한 번에 6개씩: 전부 동시에 보내면 느린 서버에서 목록 표시가 늦어지고 멀쩡한 후보가 걸러진다
+    const oks = new Array(list.length).fill(true);
+    let nextProbe = 0;
+    await Promise.all(Array.from({ length: Math.min(6, list.length) }, async () => {
+      while (nextProbe < list.length) {
+        const i = nextProbe++;
+        if (list.length > 1) oks[i] = await probeCand(list[i]);
+      }
+    }));
+    return oks;
+  })().then((oks) => { // 가능한 후보만 표시 (단일은 바로 시작)
     oks.forEach((ok, i) => { probeOk[i] = ok; });
     const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
     order.forEach((i) => listEl.append(rows[i]));
@@ -615,12 +631,11 @@
       return w ? 0 : -1;
     }
   };
-  const saveImgs = async (urls) => { // 동영상 다중 저장과 같이 1개씩 0.2초 간격 (동시 저장 차단·파일명 순서 뒤섞임 방지)
+  const saveImgs = async (urls) => { // 1개씩 간격 없이 바로바로
     const res = { saved: 0, opened: 0, failed: 0 };
     for (const u of urls) {
       const r = await saveImg(u);
       if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
-      await sleep(200);
     }
     return res;
   };
@@ -677,7 +692,7 @@
     const og = doc.querySelector('meta[property="og:image"]');
     if (og) addUrl(og.content);
     if (videoEl) addUrl(videoEl.poster);
-    const imgUrls = [...urls].slice(0, 100);
+    const imgUrls = [...urls]; // 전부 표시
     const imgRows = [];
     const imgAllBtn = el("button", `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
     const syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
@@ -1013,7 +1028,7 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /MB(?!\/s)|MB\/s|남은/.test(part)).join(" · "); // 축소 패널에도 받은 양/전체 양·속도·남은 시간
+    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /[MG]B(?!\/s)|[KM]B\/s|남은/.test(part)).join(" · "); // 축소 패널에도 받은 양/전체 양·속도·남은 시간
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
@@ -1170,8 +1185,17 @@
     return [start, start + len - 1];
   };
 
+  const fetchText = async (url, ctrl) => {
+    const cached = textCache.get(url);
+    if (cached) {
+      textCache.delete(url);
+      const text = await Promise.race([cached, new Promise((_, rej) => ctrl.signal.addEventListener("abort", () => rej(new Error("stop")), { once: true }))]);
+      if (text) return text;
+    }
+    return fetchRetry(url, ctrl, (res) => res.text());
+  };
   async function parsePlaylist(url, ctrl, depth = 0, parentVars = {}) {
-    const text = await fetchRetry(url, ctrl, (res) => res.text());
+    const text = await fetchText(url, ctrl);
     if (!text.includes("EXTM3U")) fail("bad");
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
     const is = (line, tag) => line.startsWith("#EXT-X-" + tag);
@@ -1290,7 +1314,7 @@
 
   // ================= DASH (mpd) =================
   async function parseDash(url, ctrl) {
-    const text = await fetchRetry(url, ctrl, (res) => res.text());
+    const text = await fetchText(url, ctrl);
     if (!text.includes("<MPD")) fail("bad");
     if (text.includes("ContentProtection")) fail("DRM");
     const xml = new DOMParser().parseFromString(text, "text/xml");
@@ -1453,6 +1477,8 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
 
+  const fmtSize = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" : (n / 1048576).toFixed(1) + "MB"; // 크면 GB
+  const fmtSpeed = (mbps) => mbps < 1 ? Math.round(mbps * 1024) + "KB/s" : mbps.toFixed(1) + "MB/s"; // 느리면 KB/s가 변화가 잘 보인다
   async function downloadHls(segs, ctrl, suffix = "", cacheKey = "") {
     const tasks = [], keyCache = {};
     let lastMap = null;
@@ -1464,7 +1490,8 @@
     const cached = cacheKey && resumeCache.get(cacheKey);
     const parts = cached && cached.length === tasks.length ? cached : new Array(tasks.length);
     let next = 0, done = parts.filter(Boolean).length,
-      bytes = parts.reduce((sum, part) => sum + (part ? part.size : 0), 0), shown = 0;
+      doneBytes = parts.reduce((sum, part) => sum + (part ? part.size : 0), 0),
+      bytes = doneBytes, shown = 0;
     if (done) setStatus(`이어받기 · ${done}/${tasks.length}부터 계속`, done / tasks.length, true);
     let limit = 3, active = 0, lastErr = 0;
     const samples = [];
@@ -1477,19 +1504,19 @@
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
-      const eta = done >= 1 && speed > 0
-        ? " · 남은 약 " + Math.ceil(((bytes / done) * (tasks.length - done)) / 1048576 / speed / 60) + "분"
+      const estTotal = done >= 1 ? (doneBytes / done) * tasks.length : 0; // 받은 양 기준 퍼센트 (조각 개수면 뚝뚝 뜀)
+      const etaSec = estTotal && speed > 0 ? Math.ceil(Math.max(0, estTotal - bytes) / 1048576 / speed) : 0;
+      const eta = etaSec
+        ? " · 남은 " + Math.floor(etaSec / 3600) + ":" + String(Math.floor(etaSec / 60) % 60).padStart(2, "0") + ":" + String(etaSec % 60).padStart(2, "0")
         : "";
-      const est = done >= 1
-        ? " / 약 " + ((bytes / done) * tasks.length / 1048576).toFixed(0) + "MB"
-        : "";
+      const est = estTotal ? " / 약 " + fmtSize(estTotal) : "";
       setStatus(
-        `${done}/${tasks.length} · ${(bytes / 1048576).toFixed(1)}MB${est} · ${speed.toFixed(1)}MB/s · 동시${limit}${eta}`,
-        done / tasks.length
+        `${done}/${tasks.length} · ${fmtSize(bytes)}${est} · ${fmtSpeed(speed)} · 동시${limit}${eta}`,
+        estTotal ? Math.min(done >= tasks.length ? 1 : .99, bytes / estTotal) : done / tasks.length
       );
     };
     const ramp = setInterval(() => {
-      if (performance.now() - lastErr > 8000 && limit < 6) { limit++; prog(); }
+      if (performance.now() - lastErr > 8000 && limit < 8) { limit++; prog(); }
     }, 4000);
     try {
       await Promise.all(Array.from({ length: 6 }, async () => {
@@ -1528,6 +1555,7 @@
             ); } catch { fail("enc"); }
           }
           parts[idx] = new Blob([buf]);
+          doneBytes += parts[idx].size;
           done++;
           prog();
         }
@@ -1561,7 +1589,7 @@
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
-      setStatus(`${(bytes / 1048576).toFixed(1)}MB${total ? " / " + (total / 1048576).toFixed(1) + "MB" : ""} · ${speed.toFixed(1)}MB/s`, total ? bytes / total : null);
+      setStatus(`${fmtSize(bytes)}${total ? " / " + fmtSize(total) : ""} · ${fmtSpeed(speed)}`, total ? bytes / total : null);
     });
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
     if (/^(<!doctype|<html|<\?xml|[{[])/.test(head)) fail("html"); // HTML·XML·JSON 오류 본문을 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
@@ -1615,7 +1643,14 @@
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
-    if (wasPlaying) videoEl.pause(); // 버퍼 고갈로 플레이어가 오류 상태에 빠지는 것 방지
+    // 다운로드 중엔 페이지 영상이 계속 불러오지 않게 멈춰 회선을 아낀다
+    doc.querySelectorAll("video").forEach((v) => { try { v.pause(); v.preload = "none"; } catch {} });
+    let suspended = null;
+    if (videoEl && videoEl.getAttribute("src") && !videoEl.currentSrc.startsWith("blob:")) {
+      // blob(MSE) 플레이어는 주소를 떼면 복구가 안 돼 일시정지만, 일반 영상은 로딩 자체를 끊고 끝나면 되돌린다
+      suspended = { src: videoEl.getAttribute("src"), time: videoEl.currentTime };
+      try { videoEl.removeAttribute("src"); videoEl.load(); } catch { suspended = null; }
+    }
     barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
@@ -1717,7 +1752,7 @@
         });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
-      setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
+      setStatus("완료 · " + fmtSize(savedBytes), 1, true);
       collapse(); // 완료 후엔 다운로드 전처럼 축소 패널로
     } catch (err) {
       expand();
@@ -1740,12 +1775,19 @@
       };
       const msg = (err && err.message) || "";
       const safeMsg = msg.replace(/https?:\/\/\S+/gi, "[주소]").slice(0, 120); // 원문에 서명 URL·긴 내용이 있어도 패널에 그대로 노출하지 않음
-      setStatus(msg === "stop" && savedBytes ? "완료 · " + (savedBytes / 1048576).toFixed(1) + "MB" : msg === "stop" ? "취소했어요"
+      setStatus(msg === "stop" && savedBytes ? "완료 · " + fmtSize(savedBytes) : msg === "stop" ? "취소했어요"
         : "실패: " + (ERRMSG[msg]
           || (/^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
     } finally {
       panel._cleanup?.();
+      if (suspended && videoEl) {
+        try {
+          videoEl.setAttribute("src", suspended.src);
+          videoEl.load();
+          videoEl.addEventListener("loadedmetadata", () => { try { videoEl.currentTime = suspended.time; } catch {} }, { once: true });
+        } catch {}
+      }
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
