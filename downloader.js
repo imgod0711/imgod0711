@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.1-dev";
+  const VER = "2.2.4-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -293,7 +293,7 @@
     "font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
     `color:${C.text};background:linear-gradient(135deg,rgba(255,255,255,${dark ? ".14" : ".45"}),rgba(255,255,255,0) 42%),${C.bg};` +
     `-webkit-backdrop-filter:${panelBlur};backdrop-filter:${panelBlur};` +
-    `border:.5px solid ${C.border};border-radius:30px;padding:14px 16px;position:relative;overflow:hidden;` +
+    `border:.5px solid ${C.border};border-radius:30px;padding:14px 12px;position:relative;overflow:hidden;` +
     `box-shadow:0 18px 50px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,${dark ? ".28" : ".65"}),inset 0 -1px 0 rgba(255,255,255,${dark ? ".08" : ".25"}),inset 1px 0 0 rgba(255,255,255,${dark ? ".10" : ".35"})`);
   // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
   card.className = "glass";
@@ -358,7 +358,7 @@
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const rowCss = (on) =>
-    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:8px;text-align:left;min-height:60px;flex:none;padding:4px 6px;border-radius:12px;font-size:13px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:4px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -930,7 +930,7 @@
     progEl.style.opacity = "1";
     card.style.padding = "20px";
     panel.style.opacity = "1";
-    mini.style.position = "absolute"; mini.style.left = "16px"; mini.style.right = "16px"; mini.style.top = "14px";
+    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "14px";
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
     const done = () => {
@@ -962,7 +962,7 @@
     if (morphing || mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
-    mini.style.position = "absolute"; mini.style.left = "16px"; mini.style.right = "16px"; mini.style.top = "14px";
+    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "14px";
     card.style.position = "relative";
     if (root.activeElement && root.activeElement !== mini) mini.focus();
     panel.style.opacity = ".92";
@@ -1039,7 +1039,9 @@
   const announce = (txt) => { // 같은 문구 반복 시에도 라이브 영역이 다시 알리게 끝 공백을 번갈아 붙임
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
+  let vidLabel = ""; // 영상 몇 개 중 몇 번째인지
   const setStatus = (txt, frac, say) => {
+    if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
     if (frac != null) lastFrac = frac;
     progEl.hidden = false;
     statusEl.textContent = txt;
@@ -1053,7 +1055,8 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /[MG]B(?!\/s)|[KM]B\/s|남은/.test(part)).join(" · "); // 축소 패널에도 받은 양/전체 양·속도·남은 시간
+    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
+      .sort((a, b) => (/남은/.test(b) ? 1 : 0) - (/남은/.test(a) ? 1 : 0)).join(" · "); // 축소 패널에도 받은 양/전체 양·남은 시간·속도 (남은 시간이 잘리지 않게 앞)
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
@@ -1503,6 +1506,7 @@
   };
 
   const fmtSize = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" : (n / 1048576).toFixed(1) + "MB"; // 크면 GB
+  const fmtEta = (sec) => "남은 " + Math.floor(sec / 3600) + ":" + String(Math.floor(sec / 60) % 60).padStart(2, "0") + ":" + String(sec % 60).padStart(2, "0");
   const fmtSpeed = (mbps) => mbps < 1 ? Math.round(mbps * 1024) + "KB/s" : mbps.toFixed(1) + "MB/s"; // 느리면 KB/s가 변화가 잘 보인다
   async function downloadHls(segs, ctrl, suffix = "", cacheKey = "") {
     const tasks = [], keyCache = {};
@@ -1532,7 +1536,7 @@
       const estTotal = done >= 1 ? (doneBytes / done) * tasks.length : 0; // 받은 양 기준 퍼센트 (조각 개수면 뚝뚝 뜀)
       const etaSec = estTotal && speed > 0 ? Math.ceil(Math.max(0, estTotal - bytes) / 1048576 / speed) : 0;
       const eta = etaSec
-        ? " · 남은 " + Math.floor(etaSec / 3600) + ":" + String(Math.floor(etaSec / 60) % 60).padStart(2, "0") + ":" + String(etaSec % 60).padStart(2, "0")
+        ? " · " + fmtEta(etaSec)
         : "";
       const est = estTotal ? " / 약 " + fmtSize(estTotal) : "";
       setStatus(
@@ -1614,7 +1618,8 @@
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
-      setStatus(`${fmtSize(bytes)}${total ? " / " + fmtSize(total) : ""} · ${fmtSpeed(speed)}`, total ? bytes / total : null);
+      const eta = total && speed > 0 ? " · " + fmtEta(Math.ceil(Math.max(0, total - bytes) / 1048576 / speed)) : "";
+      setStatus(`${fmtSize(bytes)}${total ? " / " + fmtSize(total) : ""} · ${fmtSpeed(speed)}${eta}`, total ? bytes / total : null);
     });
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
     if (/^(<!doctype|<html|<\?xml|[{[])/.test(head)) fail("html"); // HTML·XML·JSON 오류 본문을 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
@@ -1742,6 +1747,7 @@
       for (let n = 0; vidQueue.length; n++) { // 1개씩 순서대로, 다운로드 중 +로 추가하면 뒤에 이어 받음
         const item = list[vidQueue.shift()];
         items.push(item);
+        vidLabel = vidQueued.size > 1 ? `영상 ${n + 1}/${vidQueued.size}` : "";
         const tag = vidQueued.size > 1 ? "_" + (n + 1) : "";
         try {
           if (item.type === "HLS" || item.type === "DASH") {
@@ -1760,6 +1766,7 @@
           if (err && err.message === "stop") break;
         }
       }
+      vidLabel = "";
       if (queuedImgs.size && !controller.signal.aborted) { // 영상 끝나면 추가한 이미지 이어서 저장
         setStatus(`이미지 ${queuedImgs.size}개 저장 중…`, null, true);
         await saveImgs([...queuedImgs]);
