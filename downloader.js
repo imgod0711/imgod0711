@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.51-dev";
+  const VER = "1.2.52-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1374,11 +1374,9 @@
         if (n < items.length - 1) await new Promise((r) => setTimeout(r, 200)); // 1개씩 0.2초 간격
       }
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
-      items.forEach((item, n) => { // 끝나고 가능/불가 다시 표시
+      items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
         const row = rows[list.indexOf(item)];
-        const meta = row && row.querySelector("b");
-        if (row) row.style.display = "";
-        if (meta) if (failedIdx.includes(n)) meta.textContent += " · 다운로드 불가";
+        if (row) row.style.display = failedIdx.includes(n) ? "none" : "";
       });
       if (failedIdx.length === items.length) throw results[failedIdx[0]].reason;
       try {
