@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.60-dev";
+  const VER = "1.2.61-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -398,7 +398,7 @@
       `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box`,
       "✓\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
     check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
-    const meta = el("span", "flex:1;min-width:0;overflow:hidden;box-sizing:border-box");
+    const meta = el("span", "flex:1;min-width:0;box-sizing:border-box"); // 이미지 항목과 같은 표시
     const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
     const resHint = resM
       ? (resM[2] ? `${resM[1]}×${resM[2]}` : `${resM[1]}p`)
