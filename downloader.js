@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.77-dev";
+  const VER = "1.2.78-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -314,7 +314,12 @@
     `width:44px;height:44px;margin:-6px -6px 0 0;border:0;cursor:pointer;background:radial-gradient(circle,rgba(120,120,128,.16) 0 16px,transparent 16px);color:${C.sub};font-size:15px;position:absolute;right:0;top:0;box-sizing:border-box;padding:0`, // 터치 44px(HIG), 보이는 원은 32px 유지
     "✕\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지 (↓와 같은 처리)
   closeBtn.setAttribute("aria-label", "닫기");
-  head.append(titleBox, closeBtn);
+  const collapseBtn = el("button",
+    `position:absolute;right:44px;top:0;width:44px;height:44px;border:0;cursor:pointer;background:transparent;color:${C.sub};font-size:15px;box-sizing:border-box;padding:0`,
+    "▾");
+  collapseBtn.setAttribute("aria-label", "축소 패널로 변경");
+  collapseBtn.onclick = () => collapse();
+  head.append(titleBox, collapseBtn, closeBtn);
   card.append(head);
 
   const listEl = el("div",
@@ -763,7 +768,7 @@
     a.oncancel = finish;
   };
   const collapse = () => {
-    if (morphing || !panel._r || mini.style.display === "block") return;
+    if (morphing || mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
