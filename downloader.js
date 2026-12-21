@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.84-dev";
+  const VER = "1.2.85-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1406,6 +1406,6 @@
     }
   };
   if (list.length === 1 && !doneHist.has(histKey(list[0].u))) {
-    probeCand(list[0]).then((ok) => { if (ok) primaryBtn.click(); }); // 받을 수 있을 때만 자동 시작
+    primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
   }
 })();
