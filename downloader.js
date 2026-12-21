@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.85-dev";
+  const VER = "1.2.86-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -426,7 +426,7 @@
         thumb.replaceWith(ph);
       };
       thumb.src = thumbSrc;
-      if (c.type === "FILE") { // 후보별 실제 장면을 썸네일로
+      if (c.type === "FILE" && list.length > 1) { // 후보별 실제 장면을 썸네일로 (단일은 다운로드와 경쟁 방지)
         const v = doc.createElement("video");
         v.muted = true; v.playsInline = true; v.preload = "metadata"; v.crossOrigin = "anonymous";
         v.onloadeddata = () => { try { v.currentTime = Math.min(1, (v.duration || 2) / 2); } catch {} };
@@ -452,7 +452,7 @@
         };
         v.src = c.u;
       }
-      if (c.type === "FILE" && !resHint) { // 두 번째부터도 실제 해상도 확인
+      if (c.type === "FILE" && !resHint && list.length > 1) { // 두 번째부터도 실제 해상도 확인
         const mv = doc.createElement("video");
         mv.muted = true; mv.preload = "metadata";
         mv.onloadedmetadata = () => { if (mv.videoHeight) meta._res.textContent = `해상도 ${mv.videoWidth}×${mv.videoHeight}`; mv.removeAttribute("src"); mv.load(); };
@@ -472,7 +472,7 @@
     listEl.append(b);
     return b;
   });
-  Promise.all(list.map((c) => probeCand(c))).then((oks) => { // 가능한 후보만 표시하고 맨 위로
+  Promise.all(list.map((c) => list.length === 1 ? Promise.resolve(true) : probeCand(c))).then((oks) => { // 가능한 후보만 표시 (단일은 바로 시작)
     const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
     order.forEach((i) => listEl.append(rows[i]));
     rows.forEach((r, i) => {
