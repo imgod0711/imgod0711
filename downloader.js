@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.74-dev";
+  const VER = "1.2.75-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -353,9 +353,10 @@
       selRow.style.background = all ? C.accent : C.accentBg; // 활성화/비활성화 구분
       selRow.style.color = all ? "#fff" : C.accent;
     }
-    primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
-    primaryBtn.disabled = !selected.size;
-    primaryBtn.style.opacity = selected.size ? "1" : ".45";
+    primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
+      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
+    primaryBtn.disabled = !selected.size && !selectedImgs.size;
+    primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
   };
   const selRow = el("button",
     `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
@@ -578,7 +579,7 @@
     if (videoEl) addUrl(videoEl.poster);
     const imgUrls = [...urls].slice(0, 100);
     const imgRows = [];
-    const imgAllBtn = el("button", `display:block;width:100%;box-sizing:border-box;padding:12px;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;font-weight:600;text-align:center;color:${C.accent};background:${C.row}`, "이미지 전체 선택");
+    const imgAllBtn = el("button", `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
     imgAllBtn.onclick = () => {
       const all = imgUrls.every((u) => selectedImgs.has(u));
       imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
@@ -588,7 +589,7 @@
         check.style.visibility = on ? "visible" : "hidden";
       });
       imgAllBtn.textContent = all ? "이미지 전체 선택" : "이미지 전체 해제";
-      imgAllBtn.style.background = all ? C.row : C.accent;
+      imgAllBtn.style.background = all ? C.accentBg : C.accent;
       imgAllBtn.style.color = all ? C.accent : "#fff";
       if (!list.length) {
         primaryBtn.disabled = !selectedImgs.size;
@@ -631,6 +632,7 @@
         const on = selectedImgs.has(u);
         b.style.cssText = rowCss(on);
         check.style.visibility = on ? "visible" : "hidden";
+        refreshSelection();
         if (!list.length) { // 동영상 없이 이미지만 받는 경우
           primaryBtn.disabled = !selectedImgs.size;
           primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
