@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.27-dev";
+  const VER = "1.2.28-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -366,7 +366,16 @@
     else list.forEach((_, i) => selected.add(i));
     refreshSelection();
   };
-  if (list.length > 1) card.insertBefore(selRow, listEl);
+  const okOnlyBtn = el("button",
+    `margin-top:8px;min-height:32px;width:100%;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
+    "가능한 것만 선택");
+  okOnlyBtn.onclick = async () => {
+    const oks = await Promise.all(list.map((c) => probeCand(c)));
+    selected.clear();
+    oks.forEach((ok, i) => { if (ok) selected.add(i); });
+    refreshSelection();
+  };
+  if (list.length > 1) { card.insertBefore(selRow, listEl); card.insertBefore(okOnlyBtn, listEl); }
   const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
     try {
       const r = await fetch(c.u, { method: "HEAD" });
@@ -610,7 +619,8 @@
   const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
   const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:2px;box-sizing:border-box`);
   miniTrack.append(miniBar);
-  mini.append(miniRow, miniTrack);
+  const miniThumbs = el("span", "display:flex;gap:6px;margin-top:8px;overflow:hidden;box-sizing:border-box");
+  mini.append(miniRow, miniTrack, miniThumbs);
   card.append(mini);
   let miniFocused = false;
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
@@ -640,7 +650,7 @@
   const expand = () => {
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
-    const old = [head, selRow, listEl, progEl, imgBtn, actions];
+    const old = [head, selRow, okOnlyBtn, listEl, progEl, imgBtn, actions];
     const from = panel.offsetHeight;
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
     progEl.hidden = false; progEl.style.opacity = "1";
@@ -676,7 +686,7 @@
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
-    const old = [head, selRow, listEl, progEl, imgBtn, actions];
+    const old = [head, selRow, okOnlyBtn, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
@@ -1130,6 +1140,14 @@
   primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
     selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
+    miniThumbs.replaceChildren();
+    const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
+    thumbUrls.slice(0, 8).forEach((u) => {
+      const im = el("img", "width:48px;height:27px;object-fit:cover;border-radius:6px;flex:none;box-sizing:border-box");
+      im.alt = ""; im.onerror = () => im.remove(); im.src = u;
+      miniThumbs.append(im);
+    });
+    if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
     panel._r = true;
     primaryBtn.disabled = true;
@@ -1225,10 +1243,15 @@
         } else {
           await downloadFile(item, controller, tag);
         }
-      }).map((pr) => pr.catch((err) => { controller.abort(); throw err; }))); // 하나 실패하면 나머지도 중단
-      const failed = results.find((r) => r.status === "rejected" && r.reason?.message !== "stop")
-        || results.find((r) => r.status === "rejected"); // 중단된 쪽이 아닌 실제 실패 원인을 보고
-      if (failed) throw failed.reason;
+      })); // 하나 실패해도 나머지는 계속 받는다
+      const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
+      items.forEach((item, n) => { // 끝나고 가능/불가 다시 표시
+        const row = rows[list.indexOf(item)];
+        const meta = row && row.querySelector("b");
+        if (row) row.style.display = "";
+        if (meta) meta.textContent += failedIdx.includes(n) ? " · 다운로드 불가" : " · 다운로드 가능";
+      });
+      if (failedIdx.length === items.length) throw results[failedIdx[0]].reason;
       try {
         // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
         [...selected].forEach((i) => { const k = histKey(list[i].u); doneHist.delete(k); doneHist.add(k); });
