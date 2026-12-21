@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.48-dev";
+  const VER = "1.2.49-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1066,10 +1066,71 @@
 
   let savedBytes = 0;
   const resumeCache = new Map(); // 실패 시 받은 세그먼트를 들고 있다가 같은 후보 재시도 때 이어받기
+  // 여러 파일은 ZIP 하나로 묶어 브라우저 자동 다운로드 개수 제한을 피한다
+  let zipEntries = null;
+  const crcTable = (() => {
+    const t = new Int32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c;
+    }
+    return t;
+  })();
+  const crc32 = (buf) => {
+    let c = -1;
+    for (let i = 0; i < buf.length; i++) c = (c >>> 8) ^ crcTable[(c ^ buf[i]) & 255];
+    return (c ^ -1) >>> 0;
+  };
+  const makeZip = async (entries) => {
+    const enc = new TextEncoder();
+    const chunks = [], central = [];
+    let offset = 0;
+    for (const e of entries) {
+      const data = new Uint8Array(await e.blob.arrayBuffer());
+      const name = enc.encode(e.name);
+      const crc = crc32(data);
+      const head = new DataView(new ArrayBuffer(30));
+      head.setUint32(0, 0x04034b50, true);
+      head.setUint16(4, 20, true);
+      head.setUint16(6, 0x800, true); // UTF-8 파일명
+      head.setUint32(14, crc, true);
+      head.setUint32(18, data.length, true);
+      head.setUint32(22, data.length, true);
+      head.setUint16(26, name.length, true);
+      chunks.push(new Uint8Array(head.buffer), name, data);
+      const cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true);
+      cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
+      cen.setUint16(8, 0x800, true);
+      cen.setUint32(16, crc, true);
+      cen.setUint32(20, data.length, true);
+      cen.setUint32(24, data.length, true);
+      cen.setUint16(28, name.length, true);
+      cen.setUint32(42, offset, true);
+      central.push(new Uint8Array(cen.buffer), name);
+      offset += 30 + name.length + data.length;
+    }
+    const cenSize = central.reduce((a, c) => a + c.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true);
+    end.setUint16(10, entries.length, true);
+    end.setUint32(12, cenSize, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...chunks, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+  };
   const saveBlob = (parts, ext, suffix = "") => {
     const total = parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
     if (!total) fail("empty"); // 빈 파일을 저장하고 "완료"로 표시하지 않게
     savedBytes += total;
+    if (zipEntries) {
+      let name = ((location.hostname.replace(/^www\./, "") || "video") + "_" +
+        (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").trim() || "video")).slice(0, 100);
+      zipEntries.push({ name: name + suffix + ext, blob: new Blob(parts) });
+      parts.length = 0;
+      return;
+    }
     const a = doc.createElement("a");
     a.href = URL.createObjectURL(new File(parts, "video", { lastModified: Date.now() })); // 생성날짜를 다운로드 받은 날짜로
     // 글자 수가 아닌 바이트 기준: 한글 제목은 120자여도 255바이트 파일명 한도를 넘을 수 있다
@@ -1197,6 +1258,7 @@
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
+    zipEntries = (selected.size + selectedImgs.size > 1) ? [] : null;
     selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
     miniThumbs.replaceChildren();
     const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
@@ -1315,6 +1377,11 @@
         [...selected].forEach((i) => { const k = histKey(list[i].u); doneHist.delete(k); doneHist.add(k); });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
+      if (zipEntries && zipEntries.length) {
+        const zip = await makeZip(zipEntries);
+        zipEntries = null;
+        saveBlob([zip], ".zip");
+      }
       setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
       collapse(); // 완료 후엔 다운로드 전처럼 축소 패널로
     } catch (err) {
