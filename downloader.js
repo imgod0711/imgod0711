@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.14-dev";
+  const VER = "1.2.15-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -971,7 +971,7 @@
     if (!total) fail("empty"); // 빈 파일을 저장하고 "완료"로 표시하지 않게
     savedBytes += total;
     const a = doc.createElement("a");
-    a.href = URL.createObjectURL(new Blob(parts));
+    a.href = URL.createObjectURL(new File(parts, "video", { lastModified: Date.now() })); // 생성날짜를 다운로드 받은 날짜로
     // 글자 수가 아닌 바이트 기준: 한글 제목은 120자여도 255바이트 파일명 한도를 넘을 수 있다
     let name = ((location.hostname.replace(/^www\./, "") || "video") + "_" + // file:// 등 hostname 없는 페이지는 _제목으로 시작하지 않게
       (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").trim() || "video")).slice(0, 120);
