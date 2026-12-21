@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.1.1";
+  const VER = "2.1.2-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -358,7 +358,7 @@
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const rowCss = (on) =>
-    "position:relative;display:grid;grid-template-columns:128px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:84px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:66px;flex:none;padding:6px 10px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -474,14 +474,14 @@
     const fileName = ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "." + ext;
     const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
     meta.append(
-      el("b", wrap + ";font-size:15px;font-weight:600", fileName),
-      (() => { const r = el("small", wrap + `;font-size:13px;color:${C.sub}`, `해상도 ${resHint || "확인 중"}`); meta._res = r; return r; })(),
-      el("small", wrap + `;font-size:13px;color:${C.sub}`,
+      el("b", wrap + ";font-size:13px;font-weight:600", fileName),
+      (() => { const r = el("small", wrap + `;font-size:11px;color:${C.sub}`, `해상도 ${resHint || "확인 중"}`); meta._res = r; return r; })(),
+      el("small", wrap + `;font-size:11px;color:${C.sub}`,
         doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음")
     );
     if (thumbSrc) {
       const thumb = el("img",
-        "width:128px;height:72px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        "width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.decoding = "async";
       let thumbTry = 0;
@@ -489,7 +489,7 @@
         thumbTry++;
         if (thumbTry < thumbSrcs.length) { thumb.src = thumbSrcs[thumbTry]; return; }
         const ph = el("span",
-          `width:128px;height:72px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
+          `width:96px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
           "▶\uFE0E");
         thumb.replaceWith(ph);
       };
@@ -527,7 +527,7 @@
       b.append(check, thumb, meta);
     } else {
       const ph = el("span",
-        `width:128px;height:72px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
+        `width:96px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
         "▶\uFE0E");
       b.append(check, ph, meta);
     }
@@ -588,14 +588,14 @@
 
   const actions = el("div", "display:flex;flex-direction:column;margin-top:20px;box-sizing:border-box");
   const primaryBtn = el("button",
-    `flex:1;width:100%;min-width:0;min-height:48px;border-radius:16px;border:0;cursor:pointer;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font:inherit;font-size:16px;font-weight:600;box-sizing:border-box;padding:0`,
+    `flex:1;width:100%;min-width:0;min-height:40px;border-radius:16px;border:0;cursor:pointer;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font:inherit;font-size:15px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
   const cancelBtn = el("button",
-    `flex:1;min-height:48px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
+    `flex:1;min-height:40px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
     "취소");
   cancelBtn.hidden = true;
   const pauseBtn = el("button",
-    `flex:1;min-height:48px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
+    `flex:1;min-height:40px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.row};color:${C.text};font:inherit;font-weight:600;box-sizing:border-box`,
     "일시정지");
   pauseBtn.hidden = true;
   pauseBtn.setAttribute("aria-pressed", "false"); // 토글 상태는 라벨만이 아니라 상태로도 전달
@@ -603,7 +603,7 @@
   subRow.append(pauseBtn, cancelBtn);
   // 이미지 추출: 페이지 이미지·포스터·현재 화면을 골라 저장
   const imgBtn = el("button",
-    `margin-top:8px;min-height:40px;width:100%;border-radius:14px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
+    `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
     "이미지 추출");
   let imgShown = false;
   const selectedImgs = new Set();
@@ -733,7 +733,7 @@
         `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
         "●");
       const thumb = el("img",
-        "width:128px;height:72px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        "width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
       thumb.onerror = () => { // 진짜 이미지가 아니면 목록에서 제외
@@ -759,12 +759,12 @@
       const iExt = ((iPath.match(/\.(svg|jpe?g|png|gif|webp|avif|bmp|tiff|heic|heif)$/i) ||
         iRest.join("?").match(/\.(svg|jpe?g|png|gif|webp|avif|bmp|tiff|heic|heif)(?:[&#;]|$)/i) || [, "jpg"])[1])
         .toLowerCase().replace("jpeg", "jpg");
-      const resEl = el("small", wrap + `;font-size:13px;color:${C.sub}`, "해상도 확인 중");
+      const resEl = el("small", wrap + `;font-size:11px;color:${C.sub}`, "해상도 확인 중");
       meta.append(
-        el("b", wrap + ";font-size:15px;font-weight:600",
+        el("b", wrap + ";font-size:13px;font-weight:600",
           ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "_" + (i + 1) + "." + iExt),
         resEl,
-        el("small", wrap + `;font-size:13px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음")
+        el("small", wrap + `;font-size:11px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음")
       );
       thumb.addEventListener("load", () => {
         if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
