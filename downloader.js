@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.0";
+  const VER = "2.3.81-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -12,6 +12,53 @@
   const abs = (u, base) => new URL(u, base || location.href).href;
   const fail = (m) => { throw Error(m); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // AbortSignal.any가 없는 구형 브라우저에선 헤더 타임아웃이 통째로 빠져 응답 없는
+  // 서버에서 영원히 멈췄다. 직접 합친다: headers()는 타임아웃만 끄고(본문은 걸리는
+  // 만큼 받음) 사용자 취소 연결은 done()까지 유지해야 본문 중 취소도 먹는다
+  const headerTimeout = (ctrl, ms, onTimeout) => {
+    const t = new AbortController();
+    const timer = setTimeout(() => { if (onTimeout) onTimeout(); t.abort(); }, ms);
+    const stop = () => t.abort();
+    if (ctrl && ctrl.signal.aborted) t.abort();
+    else if (ctrl) ctrl.signal.addEventListener("abort", stop, { once: true });
+    return { signal: t.signal,
+      headers: () => clearTimeout(timer),
+      done: () => { clearTimeout(timer); if (ctrl) ctrl.signal.removeEventListener("abort", stop); } };
+  };
+  // 헤더 뒤 본문이 중간에 멈추면(연결은 살아 있는데 바이트가 안 옴) 헤더 타임아웃이
+  // 이미 꺼져 있어 영원히 걸리고 재시도도 못 한다. 본문 전체 시간 제한은 느린 서버의
+  // 큰 파일을 죽이므로, 바이트가 60초 넘게 안 올 때만 끊어 재시도 경로로 넘긴다
+  const withIdle = (promise, cancel, ms = 60000) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { try { cancel && cancel(); } catch {} reject(Error("stall")); }, ms);
+    promise.then((v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); });
+  });
+  // text()·arrayBuffer()로 한 번에 읽으면 멈춤을 감지할 수 없다. 조각마다 idle을
+  // 다시 재며 읽어야 느리게라도 오는 본문은 전체 시간 제한 없이 끝까지 받는다
+  const readAll = async (res) => {
+    if (!res.body?.getReader) return withIdle(res.arrayBuffer(), () => res.body?.cancel());
+    const reader = res.body.getReader(), chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await withIdle(reader.read(), () => reader.cancel());
+      if (done) break;
+      chunks.push(value); total += value.byteLength;
+    }
+    const buf = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+    return buf.buffer;
+  };
+  // 목록 본문은 charset 표기를 text()와 같이 존중해 읽는다. 미리 읽기(prefetch)만
+  // utf-8로 고정하면 euc-kr 등으로 적힌 플레이리스트의 세그먼트 주소가 깨진 채
+  // 캐시에 남아, 바로 시작할 때 그 주소로 요청해 실패한다 (fetchText와 같은 기준)
+  const decodeText = (res, buf) => {
+    // charset="euc-kr"처럼 따옴표·공백이 낀 표기도 text()는 존중하는데 정규식이
+    // 놓치면 utf-8로 읽어 세그먼트 주소가 깨진다
+    const cs = ((res.headers.get("content-type") || "").match(/charset\s*=\s*["']?([\w-]+)/i) || [])[1];
+    try { return new TextDecoder(cs || "utf-8").decode(buf); }
+    catch { return new TextDecoder().decode(buf); } // 모르는 charset 표기는 utf-8로
+  };
   const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)").matches;
   const bgAlpha = reducedTransparency ? ".97" : ".62"; // 리퀴드 글래스: 뒤가 비치되 텍스트는 읽히게 // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
   const panelBlur = reducedTransparency ? "none" : "blur(20px) saturate(2.1) brightness(1.08) contrast(1.02)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
@@ -43,7 +90,7 @@
 
   // ================= 비디오 후보 찾기 =================
   const cand = new Map(); // url -> {u,type,score}
-  const addCand = (raw, score) => {
+  const addCand = (raw, score, known, base) => { // known: 확장자가 없어도 종류가 확실한 출처(video 요소·type 표기 등)
     if (!raw) return;
     // 스크립트·CSS에서 긁은 주소 끝의 닫는 괄호·쉼표는 주소가 아니다 (서명 쿼리 뒤에 붙으면 404).
     // 여는 괄호와 짝이 맞는 경우는 주소 일부일 수 있어 남긴다
@@ -52,60 +99,179 @@
     while (pairs[s0.slice(-1)] &&
       s0.split(s0.slice(-1)).length > s0.split(pairs[s0.slice(-1)]).length)
       s0 = s0.slice(0, -1).replace(/[,;]+$/, "");
+    // 주소 전체가 퍼센트 인코딩된 후보(https%3A%2F%2Fcdn…mp4%3Ftoken%3D…)는
+    // 상대 주소로 오인돼 엉뚱한 곳을 요청하고 서명 쿼리도 잃는다. 풀어서 쓴다.
+    // 다른 주소의 쿼리 값으로 묻힌 경우(?url=https%3A…)는 뒤의 리터럴 &가 바깥
+    // 파라미터라 거기서 끊고, 값 전체가 인코딩 주소면 리터럴 &도 안쪽 구분자로 둔다
+    const encAt = s0.search(/https?%3a%2f%2f/i);
+    if (encAt >= 0) {
+      try {
+        s0 = decodeURIComponent(encAt ? s0.slice(encAt).split(/[&#]/)[0] : s0)
+          .split(/[\s"'<>]/)[0];
+      } catch {}
+    }
     let u;
-    try { u = abs(s0); } catch { return; }
-    const m = u.match(/\.(m3u8|mpd|mp4|webm|mov|m4v)(?:[?#&;]|$)/i); // ?file=video.mp4&token=…처럼 쿼리 안 확장자 뒤에 &가 와도 후보로
-    if (!m) return;
-    const type = m[1].toLowerCase() === "m3u8" ? "HLS" : m[1].toLowerCase() === "mpd" ? "DASH" : "FILE";
+    // #t=10 같은 프래그먼트는 서버로 전송되지 않아 같은 파일인데도 주소가 달라
+    // 중복 후보로 표시되고 두 번 받을 수 있다. 떼어 같은 후보로 합친다
+    // (프래그먼트 안에만 확장자가 있는 주소는 서버가 그 파일을 주지 않으므로 후보가 아니다)
+    // 상대 주소는 그 주소가 적힌 문서 기준으로 푼다. <base href>가 있거나 같은 출처
+    // iframe(다른 경로) 안의 data-*·스크립트 주소면 location.href 기준으로는 엉뚱한
+    // 곳을 요청해 멀쩡한 후보가 확인 단계에서 숨겨진다 (el.src 같은 절대 주소는 그대로)
+    try { const xu = new URL(s0, base || doc.baseURI || location.href);
+      // javascript:…mp4 같은 가짜 주소는 받을 파일이 없는데 후보로 잡혀, 하나뿐이면
+      // 자동 시작까지 해 실패로 끝난다 (이미지 추출 addUrl과 같은 기준).
+      // blob:은 MSE 버퍼라 받아도 파일이 되지 않으므로 영상 후보에선 제외한다
+      // (이미지 blob은 실제 이미지 파일이라 addUrl에선 그대로 둔다)
+      if (/^(?:javascript|vbscript|data|about|chrome|blob):$/.test(xu.protocol)) return;
+      xu.hash = ""; u = xu.href; } catch { return; }
+    // .divx·.rmvb·.m2v 직접 파일도 후보 탐지·스크립트 스캔·저장 확장자·probe 형식·세그먼트 확장자까지 같은 목록으로 본다
+    const m = u.match(/\.(m3u8|mpd|mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)(?:[?#&;]|$)/i); // ?file=video.mp4&token=…처럼 쿼리 안 확장자 뒤에 &가 와도 후보로
+    // /watch?id=…처럼 확장자 없는 주소도 video 요소에 실제로 걸려 있거나 type으로
+    // 종류가 적혀 있으면 영상이다. 확장자만 보면 그런 페이지는 후보가 없어 놓친다
+    // (종류를 모르는 출처는 기존대로 확장자가 있어야 후보가 된다)
+    if (!m && !known) return;
+    // type 표기(application/x-mpegURL 등, known 끝의 !)는 확장자보다 확실하다.
+    // 플레이리스트를 /stream.mp4처럼 뭉뚱그린 경로로 주는 서버는 확장자만 보면
+    // FILE로 받아 플레이리스트 텍스트를 영상 파일로 저장하려다 실패한다.
+    // 반대로 video 요소라는 이유만으로 붙인 FILE(! 없음)은 .m3u8 확장자를 이기지 않는다
+    const exp = !!(known && known.endsWith("!"));
+    const type = exp ? known.slice(0, -1)
+      : m ? (m[1].toLowerCase() === "m3u8" ? "HLS" : m[1].toLowerCase() === "mpd" ? "DASH" : "FILE") : known;
     let s = score + (type === "FILE" ? 0 : 20);
     const low = u.toLowerCase();
     if (/master|playlist|index|main|stream/.test(low)) s += 8;
     const isAd = /(?:^|[^a-z0-9])ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo|banner|logo|icon|sprite|doubleclick|googlesyndication|adservice/.test(low);
     if (isAd) s -= 35;
-    if (/1080|720|2160|4k/.test(low)) s += 4;
-    if (/(360|240|144)p?\b/.test(low)) s -= 6;
+    // 1440·2k만 가점이 없으면 같은 영상의 720 후보보다 아래로 밀려 최고 화질이 아니게 되고,
+    // 480·540은 저화질 감점이 없어 표기 없는 원본 후보보다 앞에 설 수 있다 (1440이 144 감점에 걸리지 않게 경계 유지).
+    // 4320·8k도 같은 이유로 가점을, 576도 저화질 감점을 준다. 숫자 뒤에 붙은 표기(5760x3240의
+    // 240, 1720의 720)는 해상도 표기가 아니므로 숫자 앞자리부터 봐야 엉뚱한 가점·감점이 안 붙는다
+    if (/(?:^|[^\d])(?:1080|720|1440|2160|4320|2k|4k|8k)/.test(low)) s += 4;
+    if (/(?:^|[^\d])(576|540|480|360|240|144)p?\b/.test(low)) s -= 6;
     try { if (new URL(u).host === location.host) s += 3; } catch {}
     const prev = cand.get(u);
-    if (!prev || prev.score < s) cand.set(u, { u, type, score: s, ad: isAd });
+    // 같은 주소가 먼저 확장자 기준(FILE)으로 높은 점수로 들어와 있어도, 뒤늦게 온
+    // type 표기가 종류를 바로잡아야 한다. 반대로 표기로 정해진 종류는 점수 높은
+    // 확장자 기준 수집이 덮지 못하게 한다 (점수는 높은 쪽을 유지)
+    if (!prev || (exp && !prev.exp) || (exp === !!prev.exp && prev.score < s))
+      cand.set(u, { u, type, score: prev ? Math.max(prev.score, s) : s, ad: isAd, exp });
   };
-  const scanText = (txt, score) => {
+  const scanText = (txt, score, base) => {
     if (!txt) return;
     const clean = txt
+      // 스크립트는 raw text라 HTML 엔티티가 풀리지 않는다. &#47;·&#x2F;·&quot;로
+      // 적힌 주소는 구분자가 엔티티인 채라 통째로 놓치거나 꼬리가 붙는다.
+      // 주소 구분자 문자만 한 번 풀고, &amp;보다 먼저 풀어 이중 인코딩은 건드리지 않는다
+      .replace(/&#(x[0-9a-f]+|\d+);/gi, (e, b) => {
+        const ch = String.fromCharCode(parseInt(b[0].toLowerCase() === "x" ? b.slice(1) : b, b[0].toLowerCase() === "x" ? 16 : 10));
+        return "/:?&=#\"'<>".includes(ch) ? ch : e;
+      })
+      .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'")
+      .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
       .replace(/&amp;/g, "&")
       .replace(/\\\//g, "/")
       .replace(/\\u0026/gi, "&")
       .replace(/\\u003d/gi, "=")
       .replace(/\\u002f/gi, "/") // JSON에서 \/ 대신 \u002f·\u003a·\u003f로 이스케이프된 URL도 탐지 (서명 쿼리까지)
       .replace(/\\u003a/gi, ":")
-      .replace(/\\u003f/gi, "?");
-    // 확장자가 쿼리 안에 있으면(?file=video.mp4&token=…) 뒤의 &서명까지 포함해야 404가 안 난다
-    (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v)(?:[?#&][^\s"'<>\\]*)?/gi) || [])
-      .forEach((u) => addCand(u, score));
+      .replace(/\\u003f/gi, "?")
+      // JS 문자열의 \x2f·\x3a·\x26 같은 16진수 이스케이프로 적힌 주소도 구분자만 풀어 탐지한다
+      // (구분자 아닌 \xNN은 주소 일부가 아니므로 그대로 둔다)
+      .replace(/\\x(2f|3a|3f|26|3d)/gi, (e, h) => String.fromCharCode(parseInt(h, 16)));
+    // 확장자가 쿼리 안에 있으면(?file=video.mp4&token=…) 뒤의 &서명까지 포함해야 404가 안 난다.
+    // 주소 전체가 인코딩된 경우의 %3F·%26 뒤 서명 쿼리도 마찬가지라 함께 포함한다.
+    // 확장자 뒤에 글자·숫자가 바로 붙으면(.asfx·.mp4x) 그 확장자로 잘라 없는 후보를 만들지 않는다
+    (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)(?![a-z0-9])(?:(?:[?#&]|%3f|%26)[^\s"'<>\\]*)?/gi) || [])
+      .forEach((u) => addCand(u, score, null, base));
   };
-  const scanRoot = (root, baseScore) => {
-    // video/source 태그와 data-* 속성
+  const scanRoot = (root, baseScore, depth = 0) => {
+    // 섀도우 루트는 baseURI가 없어 호스트 문서 기준으로, iframe 문서는 그 문서 기준으로
+    const base = root.baseURI || root.host?.ownerDocument?.baseURI || location.href;
+    // 플레이어 껍데기에만 적히는 data-* 이름 변형(data-video-src·data-mp4·data-m3u8 등)도
+    // 같은 목록으로 본다. 목록이 갈라지면 한쪽에만 있는 이름은 통째로 놓친다
+    const dataAttrs = ["data-src", "data-url", "data-video", "data-video-src", "data-hls",
+      "data-stream", "data-file", "data-mp4", "data-m3u8", "data-playlist", "data-manifest", "data-dash"];
+    // type 표기(application/x-mpegURL·video/webm 등)로 종류를 읽는다
+    const knownOf = (t) => /mpegurl/i.test(t || "") ? "HLS!"
+      : /dash/i.test(t || "") ? "DASH!" : /^(?:video\/|application\/(?:x-)?mp4\b)/i.test(t || "") ? "FILE!" : null; // !는 type 표기라 확장자보다 우선한다는 표시 (addCand)
+    // video/source 태그와 data-* 속성. video 요소나 그 안 source의 주소는
+    // 확장자가 없어도 브라우저가 재생하는 미디어라 종류를 아는 것으로 본다
+    // (picture source는 이미지라 제외, data-*는 종류를 모르므로 확장자 기준 유지)
     root.querySelectorAll("video,source").forEach((el) => {
-      addCand(el.currentSrc || el.src, baseScore + 30);
-      ["data-src", "data-url", "data-video", "data-hls", "data-stream", "data-file"]
-        .forEach((a) => addCand(el.getAttribute && el.getAttribute(a), baseScore + 18));
+      addCand(el.currentSrc || el.src, baseScore + 30,
+        knownOf(el.type) || (el.tagName === "VIDEO" || el.parentElement?.tagName === "VIDEO" ? "FILE" : null), base);
+      dataAttrs.forEach((a) => addCand(el.getAttribute && el.getAttribute(a), baseScore + 18, null, base));
     });
-    root.querySelectorAll("[data-src],[data-url],[data-video],[data-hls],[data-stream]")
-      .forEach((el) => {
-        ["data-src", "data-url", "data-video", "data-hls", "data-stream"]
-          .forEach((a) => addCand(el.getAttribute(a), baseScore + 10));
-      });
-    // og:video / twitter stream 메타
+    // video/source가 아닌 요소의 data-*도 위와 같은 기준으로 본다
+    root.querySelectorAll(dataAttrs.map((a) => `[${a}]`).join(","))
+      .forEach((el) => dataAttrs.forEach((a) => addCand(el.getAttribute(a), baseScore + 10, null, base)));
+    // 미리 불러오기·대체 형식 링크에만 적힌 주소도 후보로 본다. rel은 토큰 목록이라
+    // rel="alternate ..."처럼 다른 토큰과 함께 적히면 정확 일치로는 놓친다.
+    // 확장자·광고 검사는 addCand가 하므로 as가 fetch여도 영상 확장자일 때만 남고,
+    // RSS 같은 대체 링크는 type이 영상 형식이 아니고 확장자도 없어 남지 않는다
+    // rel 토큰·as 값도 대문자로 적는 사이트가 있어 이미지 preload와 같은 기준으로 가리지 않는다
+    root.querySelectorAll('link[rel~="preload" i][href],link[rel~="prefetch" i][href],link[rel~="alternate" i][href]')
+      .forEach((el) => addCand(el.href, baseScore + 15,
+        knownOf(el.type) || ((el.as || "").toLowerCase() === "video" ? "FILE" : null), base)); // as="video"면 확장자 없어도 영상
+    // 직접 파일 링크(<a href="…mp4">)는 후보가 하나도 없을 때의 전체 HTML 스캔에서만
+    // 잡혀, 다른 후보가 있으면 다운로드 링크를 놓쳤다. 확장자·광고 검사는 addCand가 한다
+    // <a type="application/x-mpegURL" href="/stream.mp4">처럼 type이 적힌 링크는
+    // og:video:type과 같은 기준으로 종류를 믿는다 (확장자 없는 영상 링크도 수집)
+    root.querySelectorAll("a[href]").forEach((el) => addCand(el.href, baseScore + 15, knownOf(el.type), base));
+    // 옛 플레이어는 <embed src>·<object data>에만 영상 주소를 적기도 한다.
+    // 확장자·광고 검사는 addCand가 하므로 플래시·PDF 같은 비영상은 남지 않는다
+    root.querySelectorAll("embed[src]").forEach((el) => addCand(el.src, baseScore + 15, knownOf(el.type), base));
+    root.querySelectorAll("object[data]").forEach((el) => addCand(el.data, baseScore + 15, knownOf(el.type), base));
+    // og:video / twitter stream 메타. property·name 값을 OG:VIDEO처럼 대문자로 적는
+    // 사이트도 있어 선택자에서 대소문자를 가리지 않는다 (제목·이미지 메타도 같은 기준).
+    // og:video는 시청 페이지 주소인 경우도 많아
+    // og:video:type이 영상 형식일 때만 확장자 없는 주소를 믿고, twitter stream은
+    // 직접 스트림 주소로 정의돼 있어 그대로 믿는다
+    const ogKnown = knownOf((root.querySelector('meta[property="og:video:type" i]') || {}).content);
     root.querySelectorAll(
-      'meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"],meta[name="twitter:player:stream"]'
-    ).forEach((el) => addCand(el.content, baseScore + 25));
+      'meta[property="og:video" i],meta[property="og:video:url" i],meta[property="og:video:secure_url" i]'
+    ).forEach((el) => addCand(el.content, baseScore + 25, ogKnown, base));
+    // twitter stream도 content_type이 따로 적히면 og:video:type과 같은 기준으로 본다.
+    // 안 그러면 /stream.mp4 경로로 주는 HLS를 FILE로 받아 플레이리스트를 저장하려다 실패한다
+    const twKnown = knownOf((root.querySelector('meta[name="twitter:player:stream:content_type" i]') || {}).content);
+    root.querySelectorAll('meta[name="twitter:player:stream" i]')
+      .forEach((el) => addCand(el.content, baseScore + 25, twKnown || "FILE", base));
+    // JSON-LD contentUrl은 영상 파일 자체의 주소로 정의돼 있어 확장자가 없어도 믿는다.
+    // 스크립트 스캔은 확장자가 있을 때만 잡아 /watch?id=… 형태를 통째로 놓쳤다.
+    // embedUrl은 플레이어 페이지 주소라 받지 않는다 (광고 검사는 addCand 기준 유지).
+    // contentUrl이 배열이거나 {"@id":주소} 형태인 JSON-LD도 있어 함께 읽고,
+    // encodingFormat이 HLS/DASH라고 적혀 있으면 /stream.mp4 경로라도 그 종류를 믿는다
+    // (og:video:type·twitter stream과 같은 기준)
+    // type에 charset 같은 파라미터가 붙거나 대문자로 적힌 JSON-LD도 같은 것으로 본다 (제목 쪽도 동일)
+    root.querySelectorAll('script[type*="ld+json" i]').forEach((el) => {
+      try {
+        const walk = (v) => {
+          if (!v || typeof v !== "object") return;
+          // encodingFormat이 배열이면 첫 값만 보지 않는다. ["video/mp4","application/x-mpegURL"]처럼
+          // 뭉뚱그린 표기가 앞에 있으면 플레이리스트를 FILE로 받아 텍스트를 저장하려다 실패한다
+          const known = knownOf(Array.isArray(v.encodingFormat) ? v.encodingFormat.join(" ") : v.encodingFormat) || "FILE";
+          for (const cu of Array.isArray(v.contentUrl) ? v.contentUrl : [v.contentUrl]) {
+            if (typeof cu === "string") addCand(cu, baseScore + 22, known, base);
+            else if (cu && typeof cu["@id"] === "string") addCand(cu["@id"], baseScore + 22, known, base);
+          }
+          Object.values(v).forEach(walk);
+        };
+        walk(JSON.parse(el.textContent));
+      } catch {}
+    });
+    // 마이크로데이터 contentUrl(<meta itemprop="contentUrl" content=…>)도 JSON-LD와
+    // (itemprop은 토큰 목록이라 다른 이름과 함께 적혀도 잡히게 ~=로 본다)
+    // 같은 정의라 확장자가 없어도 믿는다. JSON-LD만 보면 마이크로데이터로만 적은
+    // 페이지는 /watch?id=… 형태를 통째로 놓친다 (embedUrl은 플레이어 페이지라 제외)
+    root.querySelectorAll('[itemprop~="contentUrl" i]').forEach((el) =>
+      addCand(el.getAttribute("content") || el.href || el.src || el.getAttribute("href"), baseScore + 22, "FILE", base));
     // 스크립트 안의 URL
-    root.querySelectorAll("script").forEach((el) => scanText(el.textContent, baseScore + 12));
-    // 섀도우 DOM 안의 video
-    root.querySelectorAll("div,section,article,main").forEach((el) => {
-      if (el.shadowRoot) {
-        el.shadowRoot.querySelectorAll("video,source").forEach((v) =>
-          addCand(v.currentSrc || v.src, baseScore + 28));
-      }
+    root.querySelectorAll("script").forEach((el) => scanText(el.textContent, baseScore + 12, base));
+    // 섀도우 DOM: 커스텀 요소(my-player 등)는 div·section 선택자에 안 걸려 통째로
+    // 놓쳤고, 안쪽도 video/source만 봐서 data-*·링크·스크립트 주소를 놓쳤다.
+    // 모든 요소에서 shadowRoot를 확인하고 같은 기준으로 재귀 수집한다(깊이 상한으로 폭주 방지)
+    if (depth < 3) root.querySelectorAll("*").forEach((el) => {
+      if (el.shadowRoot) scanRoot(el.shadowRoot, baseScore - 2, depth + 1);
     });
   };
   const collect = () => {
@@ -120,12 +286,23 @@
     } catch {}
     // 2) 현재 문서
     scanRoot(doc, 40);
-    // 3) 같은 출처 iframe 내부
-    doc.querySelectorAll("iframe").forEach((fr) => {
-      try {
-        if (fr.contentDocument) scanRoot(fr.contentDocument, 35);
-      } catch {} // 교차 출처는 접근 불가
-    });
+    // 3) 같은 출처 iframe 내부. 플레이어 껍데기 iframe 안에 실제 플레이어 iframe이
+    // 또 들어 있는 경우 첫 겹만 보면 안쪽 영상을 통째로 놓치므로 겹쳐서 본다
+    // (깊이 상한과 방문 기록으로 서로를 가리키는 프레임에서 맴돌지 않게)
+    const seenFrames = new Set([doc]);
+    const scanFrames = (rootDoc, score, depth) => {
+      if (depth >= 3) return;
+      rootDoc.querySelectorAll("iframe").forEach((fr) => {
+        try {
+          const inner = fr.contentDocument;
+          if (!inner || seenFrames.has(inner)) return;
+          seenFrames.add(inner);
+          scanRoot(inner, score);
+          scanFrames(inner, score - 2, depth + 1);
+        } catch {} // 교차 출처는 접근 불가
+      });
+    };
+    scanFrames(doc, 35, 0);
     // 4) 그래도 없으면 전체 HTML 스캔 (느리므로 마지막 수단)
     if (!cand.size) {
       try { scanText(doc.documentElement.innerHTML, 30); } catch {}
@@ -161,14 +338,14 @@
     if (cancelled) return;
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
-  const nonAd = allCands.filter((c) => !c.ad); // 광고·프리뷰 후보 제외 (전부 광고면 유지)
-  const list = nonAd.length ? nonAd : allCands; // 전부 표시
+  const list = allCands.filter((c) => !c.ad); // 광고·프리뷰 후보 제외 (전부 광고여도 표시하지 않음, 빈 목록은 이미지 추출 흐름으로)
 
   // ================= 제목 찾기 =================
   const titles = new Map();
   const BAD = [
     /^\d{1,2}:\d{2}(:\d{2})?$/,                       // 재생 시간 05:09
     /^[\d.,\s]+$/,                                     // 숫자만
+    /^[^\p{L}\p{N}]+$/u,                                // 기호·이모지·보이지 않는 문자만 (파일명이 될 수 없음)
     /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/,                  // 날짜
     /(조회수|views?|댓글|comments?|좋아요|likes?)\s*[\d.,]+/i,
     /^[\d.,]+\s*(만|천)?\s*(회|개|MB|GB|KB)$/i,
@@ -181,7 +358,10 @@
       .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\s+/g, " ")
       .trim();
-    if (t.length < 3 || t.length > 100) return;
+    if (t.length < 3) return;
+    // 100자를 넘는 제목(긴 og:title·h1 등)을 통째로 버리면 엉뚱한 짧은 문구나
+    // "video"가 파일명이 된다. 앞부분만 잘라 쓰고, 잘린 끝의 서로게이트는 지운다
+    if (t.length > 100) t = t.slice(0, 100).replace(/[\uD800-\uDBFF]$/, "").trim();
     if (typeof siteName !== "undefined" && siteName && t.toLowerCase() === siteName.toLowerCase()) return;
     if (/^https?:\/\//i.test(t)) return;
     if (BAD.some((re) => re.test(t))) return;
@@ -192,7 +372,7 @@
     const prev = titles.get(t);
     if (!prev || prev < s) titles.set(t, s);
   };
-  const siteName = (doc.querySelector('meta[property="og:site_name"]') || {}).content || "";
+  const siteName = (doc.querySelector('meta[property="og:site_name" i]') || {}).content || "";
   const stripSite = (t) => {
     if (!t) return t;
     let out = String(t).trim();
@@ -203,28 +383,44 @@
     return out;
   };
   // JSON-LD (VideoObject면 가점, name/headline 재귀 탐색)
-  doc.querySelectorAll('script[type="application/ld+json"]').forEach((el) => {
+  doc.querySelectorAll('script[type*="ld+json" i]').forEach((el) => {
     try {
       const walk = (v) => {
         if (!v || typeof v !== "object") return;
         const bonus = /VideoObject/i.test(v["@type"] || "") ? 15 : 0;
-        if (typeof v.name === "string") addTitle(stripSite(v.name), 105 + bonus);
-        if (typeof v.headline === "string") addTitle(stripSite(v.headline), 105 + bonus);
+        // name·headline이 배열이거나 {"@value":제목,"@language":"ko"} 형태인
+        // JSON-LD도 있어 문자열만 보면 제목을 통째로 놓친다 (contentUrl과 같은 기준)
+        for (const raw of [v.name, v.headline])
+          for (const t of Array.isArray(raw) ? raw : [raw]) {
+            const str = typeof t === "string" ? t : t && typeof t["@value"] === "string" ? t["@value"] : null;
+            if (str) addTitle(stripSite(str), 105 + bonus);
+          }
         Object.values(v).forEach(walk);
       };
       walk(JSON.parse(el.textContent));
     } catch {}
   });
   doc.querySelectorAll("script").forEach((el) => {
-    const m = el.textContent.match(/"(?:headline|title|name)"\s*:\s*"([^"]{3,100})"/);
-    if (m) addTitle(m[1], 90);
+    // 제목 안에 이스케이프된 따옴표(\")가 있으면 거기서 잘리고, &amp; 같은 HTML
+    // 엔티티는 그대로 파일명에 남았다. JSON 문자열로 풀고 엔티티는 한 번만 바꾼다
+    const m = el.textContent.match(/"(?:headline|title|name)"\s*:\s*"((?:\\.|[^"\\]){3,300})"/); // 100자 넘는 제목도 잡아 addTitle에서 자른다 (상한이 100이면 긴 제목은 아예 안 잡혔다)
+    if (!m) return;
+    let t = m[1];
+    try { t = JSON.parse('"' + t + '"'); } catch {}
+    const ent = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+    addTitle(t.replace(/&(#x?[0-9a-f]+|amp|quot|apos|lt|gt|nbsp);/gi, (e, b) => {
+      if (b[0] !== "#") return ent[b.toLowerCase()];
+      const hex = b[1] === "x" || b[1] === "X";
+      const cp = parseInt(b.slice(hex ? 2 : 1), hex ? 16 : 10);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : e; // 범위 밖 숫자 엔티티는 원본 유지 (던지면 전체가 죽는다)
+    }), 90);
   });
   const meta = (sel, score) =>
     doc.querySelectorAll(sel).forEach((el) => addTitle(stripSite(el.content), score));
-  meta('meta[property="og:title"]', 95);
-  meta('meta[name="twitter:title"]', 92);
-  meta('meta[name="title"]', 85);
-  doc.querySelectorAll('[itemprop="name"]').forEach((el) =>
+  meta('meta[property="og:title" i]', 95);
+  meta('meta[name="twitter:title" i]', 92);
+  meta('meta[name="title" i]', 85);
+  doc.querySelectorAll('[itemprop~="name" i]').forEach((el) =>
     addTitle(el.getAttribute("content") || el.textContent, 88));
   const videoEl = doc.querySelector("video");
   if (videoEl) {
@@ -344,13 +540,23 @@
 
 
   // 받은 기록 (이 사이트 브라우저 저장소)
-  const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
+  // 받은 기록 키는 경로만 보면 /download?id=1과 ?id=2처럼 쿼리로만 구분되는
+  // 다른 파일이 같은 기록으로 겹쳐 안 받은 파일도 "받음"으로 뜨고 자동 시작까지
+  // 막힌다. 서명·만료·추적 파라미터만 빼고 나머지 쿼리는 순서와 무관하게 넣는다
+  // (쿼리가 없거나 서명뿐이면 기존 키와 같아 옛 기록도 그대로 맞는다)
+  const histKey = (u) => { try { const x = new URL(u);
+    const q = [...x.searchParams].filter(([k]) =>
+      !/^(?:x-amz-|x-goog-|utm_)/i.test(k) &&
+      !/^(?:token|access[_-]?token|auth|signature|sig|expires?|exp|policy|key[_-]?pair[_-]?id|hdnea|hdnts|__token__|se|st|sp|sv|sr|skoid|sktid|skt|ske|sks|skv|fbclid|gclid)$/i.test(k))
+      .sort(([a, av], [b, bv]) => a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0)
+      .map(([k, v]) => k + "=" + v).join("&");
+    return x.host + x.pathname + (q ? "?" + q : ""); } catch { return u; } };
   // FILE 확장자는 경로 끝을 먼저 본다. 주소 전체에서 찾으면 .webm 파일도 서명 쿼리의 file=video.mp4 때문에 .mp4로 저장된다.
   // 경로에 확장자가 없을 때만 쿼리·해시의 확장자를 쓴다 (/download?file=video.webm 형태)
   const fileExt = (u) => {
     const [path, ...rest] = u.split(/[?#]/);
-    return ((path.match(/\.(mp4|webm|mov|m4v)$/i) ||
-      rest.join("?").match(/\.(mp4|webm|mov|m4v)(?:[&#;]|$)/i) || [, "mp4"])[1]).toLowerCase();
+    return ((path.match(/\.(mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)$/i) ||
+      rest.join("?").match(/\.(mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)(?:[&#;]|$)/i) || [, "mp4"])[1]).toLowerCase();
   };
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
@@ -363,8 +569,11 @@
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
   const thumbSrcs = [...new Set([
     videoEl && videoEl.poster,
-    (doc.querySelector('meta[property="og:image"]') || {}).content,
-    (doc.querySelector('meta[name="twitter:image"]') || {}).content,
+    // 이미지 추출과 같은 기준: og:image만 보면 secure_url·twitter:image:src에만
+    // 적힌 대표 이미지를 썸네일 후보에서 놓쳐 자리 표시만 뜬다
+    ...['meta[property="og:image" i]', 'meta[property="og:image:url" i]',
+      'meta[property="og:image:secure_url" i]', 'meta[name="twitter:image" i]',
+      'meta[name="twitter:image:src" i]'].map((sel) => (doc.querySelector(sel) || {}).content),
     ...[...doc.querySelectorAll("img")].slice(0, 5).map((im) => im.currentSrc || im.src),
   ].filter(Boolean))];
   const thumbSrc = thumbSrcs[0] || "";
@@ -384,7 +593,7 @@
     }
     if (!addImgBtn.hidden) syncAddImgBtn();
     if (!panel._r) { // 다운로드 중 이미지 선택이 버튼 문구를 덮지 않게
-      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
+      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개)` :
         !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
       primaryBtn.disabled = !selected.size && !selectedImgs.size;
       primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
@@ -413,24 +622,45 @@
       const r = await fetch(c.u, { method: "HEAD", signal: ctrl.signal });
       if (r.ok) {
         const ct = (r.headers.get("content-type") || "").toLowerCase();
-        if (!ct || /video|mpegurl|dash|octet-stream|mp4|webm/.test(ct)) return true; // application/dash+xml은 DASH 표준 형식이라 허용 (본문 <MPD 검증은 받을 때 parseDash가 함)
-        if (c.type === "FILE") return false; // FILE은 본문 표식이 없어 형식만으로 판단 (이미지 등을 영상으로 오인 방지)
+        // 길이가 0이라고 답하면 형식만 보고 통과시키지 않고 본문 확인으로 넘긴다.
+        // 빈 파일 후보가 표시돼 눌러야 빈 파일 실패를 아는 경우와, HEAD만 0으로
+        // 잘못 답하고 GET은 되는 서버를 함께 가린다 (본문이 비면 아래에서 제외됨)
+        // application/x-download·binary/octetstream처럼 다운로드용으로 뭉뚱그린 형식도
+        // 파일이라는 뜻이라 통과시킨다. 안 그러면 FILE 후보가 확인 단계에서 숨겨진다.
+        // application/x-mov·x-matroska·x-avi처럼 video/가 아닌 이름으로 답하는 서버도 마찬가지다
+        // (.asf는 x-ms-asf로도 오지만 application/asf·x-f4v·3g2 표기도 함께 받는다)
+        // application/mpeg·application/ogg·msvideo처럼 video/가 아닌 이름으로 답하는 서버도
+        // 같은 기준으로 통과시킨다 (audio/mpeg 같은 오디오 표기는 그대로 제외)
+        const okCt = !ct || /video|mpegurl|dash|octet-?stream|download|binary|mp4|webm|matroska|quicktime|avi|ogv|asf|f4v|3g2|divx|rmvb|realmedia|m2v|msvideo|application\/(?:x-)?(?:mpeg|ogg)\b|x-(?:mov|mkv|m4v|flv|ms-wmv|ms-asf|m2ts|mts|vob)/.test(ct);
+        const emptyHead = r.headers.get("content-length") === "0";
+        if (okCt && !emptyHead) return true; // application/dash+xml은 DASH 표준 형식이라 허용 (본문 <MPD 검증은 받을 때 parseDash가 함)
+        // FILE도 text/html·application/json 등으로 잘못 붙은 서버가 있어 그 경우만 본문 표식 확인으로 넘긴다
+        // (실제 오류 본문이면 아래에서 걸러진다). 이미지 등 다른 형식은 그대로 제외해 영상으로 오인하지 않는다.
+        // 길이 0인 영상 형식도 본문 확인으로 넘겨야 HEAD만 0으로 잘못 답한 서버가 숨겨지지 않는다
+        if (c.type === "FILE" && !/^(text\/|application\/(json|xml|xhtml\+xml))/.test(ct) &&
+          !(okCt && emptyHead)) return false;
         // HLS/DASH는 형식이 text/plain 등으로 잘못 붙은 서버가 있어, 아래 본문 표식(#EXTM3U·<MPD) 확인으로 넘긴다
       }
-      if (r.status === 403 || r.status === 404) return false;
+      // HEAD만 403·404로 거부하고 GET은 허용하는 서버가 있어, 여기서 확정하지 않고 아래 본문 확인으로 넘긴다
     } catch {}
     try {
-      const r = await fetch(c.u, { headers: { Range: "bytes=0-16383" }, signal: ctrl.signal });
+      // MPD는 XML 선언·긴 라이선스 주석 뒤에야 <MPD가 나와 앞 16KB만 보면 멀쩡한 후보가 숨겨진다.
+      // DASH만 64KB까지 보고, 파일·HLS는 기존대로 앞부분만 확인한다
+      const headMax = c.type === "DASH" ? 65536 : 16384;
+      let r = await fetch(c.u, { headers: { Range: "bytes=0-" + (headMax - 1) }, signal: ctrl.signal });
+      // 작은 플레이리스트·파일에서 구간 끝이 길이를 넘으면 416으로 거부하는 서버가 있어,
+      // 그때만 범위 없이 다시 확인한다 (본문은 아래에서 앞부분만 읽고 끊으므로 전체를 받지 않음)
+      if (r.status === 416) { try { r.body?.cancel(); } catch {} r = await fetch(c.u, { signal: ctrl.signal }); }
       if (!r.ok && r.status !== 206) { try { r.body?.cancel(); } catch {} return false; }
       // 앞부분만 읽고 취소: Range를 무시하는 서버가 파일 전체를 보내도 확인만으로 다 받지 않게
       let head = "";
       if (r.body?.getReader) {
         const reader = r.body.getReader(), dec = new TextDecoder();
-        while (head.length < 16384) {
+        while (head.length < headMax) {
           const { done, value } = await reader.read();
           if (done) break;
           // 청크 하나가 수 MB일 수 있어 필요한 만큼만 디코딩한다 (Range 무시 서버·동시 확인에서 메모리 급증 방지)
-          head += dec.decode(value.subarray(0, Math.max(0, 16384 - head.length)), { stream: true });
+          head += dec.decode(value.subarray(0, Math.max(0, headMax - head.length)), { stream: true });
         }
         try { await reader.cancel(); } catch {}
       } else if (c.type === "FILE") {
@@ -442,16 +672,24 @@
       if (c.type === "HLS") return head.includes("#EXTM3U");
       if (c.type === "DASH") return head.includes("<MPD"); // 오류 페이지가 mpd 후보로 표시되지 않게
       const low = head.trimStart().toLowerCase();
-      // mp4·webm·mov는 HTML·XML·JSON으로 시작할 수 없다. API가 JSON/XML 오류를 200으로
-      // 돌려주는 서버에선 그 오류 본문이 영상 후보로 표시됐다
-      return !/^(<!doctype|<html|<\?xml|[{[])/.test(low);
+      // mp4·webm·mov·mkv는 마크업·JSON·플레이리스트 텍스트로 시작할 수 없다. API가
+      // <Error> XML이나 주석으로 시작하는 HTML 오류를 200으로 돌려주는 서버에선
+      // <!doctype·<html·<?xml만 봐서는 그 오류 본문이 영상 후보로 표시됐다.
+      // 빈 본문·공백뿐인 본문도 받을 파일이 없는데 후보로 표시돼 눌러야 빈 파일
+      // 실패를 알게 됐다 (downloadFile과 같은 기준)
+      return !!low && !/^(<[!?a-z]|[{[]|#extm3u)/.test(low);
     } catch { return false; }
     })(); } finally { clearTimeout(timer); }
   };
   const textCache = new Map(); // 선택하는 순간 목록 파일을 미리 읽어 "준비 중" 구간을 줄인다
   const prefetchText = (c) => {
     if (!c || (c.type !== "HLS" && c.type !== "DASH") || textCache.has(c.u)) return;
-    textCache.set(c.u, fetch(c.u).then((r) => r.ok ? r.text() : null).catch(() => null));
+    const ctrl = new AbortController();
+    const p = fetch(c.u, { signal: ctrl.signal })
+      .then(async (r) => r.ok ? decodeText(r, await readAll(r)) : null).catch(() => null); // 본문이 멈추면 readAll이 끊어 null로 두고 fetchText가 재시도 경로로 다시 받는다
+    p._ctrl = ctrl; // fetchText가 타임아웃·취소로 포기하면 이 연결도 끊어 회선을 붙잡지 않게
+    p._at = Date.now(); // 오래된 미리 읽기는 서명 토큰이 만료됐을 수 있어 fetchText가 버리고 새로 받는다
+    textCache.set(c.u, p);
   };
   let thumbQueue = Promise.resolve(); // 장면 캡처를 한 번에 하나씩만: 전부 동시에 영상을 불러오면 느린 회선에서 다운로드와 경쟁한다
   const queueThumb = (fn) => { thumbQueue = thumbQueue.then(() => panel._r ? null : fn()).catch(() => {}); };
@@ -631,33 +869,81 @@
   let imgCount = 0; // 이미지 파일명 중복 방지
   const saveImg = async (u) => { // 1=저장, 0=새 탭으로 열음(직접 저장 필요), -1=실패(팝업 차단 등)
     try {
-      const r = await fetch(u);
+      // 취소·닫기(controller abort)가 이미지 저장에도 먹게 신호를 연결한다.
+      // 없으면 취소해도 남은 이미지가 계속 저장되거나 새 탭으로 열린다.
+      // 응답 헤더까지 20초 제한(fetchRetry와 같은 기준): 응답 없는 서버 하나가
+      // 순차 저장을 영원히 막으면 뒤 이미지까지 못 받는다. 헤더 뒤 본문은 걸리는 만큼 받는다
+      const ts = headerTimeout(controller, 20000);
+      try {
+      const r = await fetch(u, { signal: ts.signal });
+      ts.headers(); // 헤더가 왔으면 본문은 걸리는 만큼, 취소 연결은 finally까지 유지
       if (!r.ok) throw 0;
-      const buf = await r.arrayBuffer();
+      const buf = await readAll(r); // 본문이 중간에 멈추면 순차 저장이 영원히 막혀 뒤 이미지까지 못 받았다 (멈춤만 끊어 새 탭으로 넘김)
       if (!buf.byteLength) throw 0; // 빈 응답은 파일명 번호만 소모하지 않게
       // 확장자는 URL보다 실제 응답 형식을 우선 (주소만 .jpg이고 내용은 png인 경우 방지)
+      // image/x-png·image/pjpeg·image/svg(+xml 없음)처럼 옛 표기로 답하는 서버도 형식으로 읽는다
       const ct = (r.headers.get("content-type") || "").toLowerCase();
-      const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
-      // JSON 오류 본문도 jpg로 저장하지 않는다 (SVG의 <?xml·<svg는 정상 이미지라 제외하지 않음)
-      if (ct.includes("text/html") || ct.includes("application/json") || head.startsWith("<!doctype") || head.startsWith("<html") || head.startsWith("{") || head.startsWith("[")) throw 0; // 로그인·오류 페이지를 jpg로 저장하고 완료로 표시하지 않게 (새 탭으로 넘김)
-      const extRaw = (ct.match(/image\/(svg\+xml|jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)/) ||
-        u.match(/\.(svg|jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)(?:[?#&;]|$)/i) || [, "jpg"])[1].toLowerCase(); // bmp·tiff·heic를 jpg로 저장하면 열리지 않는 파일이 된다
-      const ext = extRaw === "jpeg" ? "jpg" : extRaw.startsWith("svg") ? "svg" : extRaw; // SVG를 jpg로 저장해 열리지 않는 파일로 만들지 않게
+      const head = new TextDecoder().decode(buf.slice(0, 1024)).trimStart().toLowerCase();
+      // JSON·XML 오류 본문도 jpg로 저장하지 않는다. 서버가 application/xml·text/xml로
+      // 답하면 이미지 문서가 아니라는 뜻이라 새 탭으로 넘긴다 (image/svg+xml은 해당 없음).
+      // 본문이 마크업으로 시작하면 SVG일 때만 이미지다. <Error> XML이나 주석으로
+      // 시작하는 HTML 오류는 <!doctype·<html만 봐서는 jpg로 저장돼 완료로 표시됐다.
+      // <svg가 앞부분 1KB 안에 없는 SVG는 새 탭 직접 저장으로 넘어갈 뿐 잃지 않는다
+      if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("application/xml") || ct.includes("text/xml") || ct.includes("application/xhtml") || (head.startsWith("<") && !head.includes("<svg")) || head.startsWith("{") || head.startsWith("[")) throw 0; // 로그인·오류 페이지를 jpg로 저장하고 완료로 표시하지 않게 (새 탭으로 넘김)
+      // 주소에서 확장자를 읽을 땐 표시·fileExt와 같은 기준: 경로 끝을 먼저 보고 없을 때만 쿼리를 본다.
+      // 주소 전체 첫 확장자를 잡으면 /photo.jpg/real.png나 쿼리 file=photo.jpg 때문에 표시와 다른 확장자로 저장된다
+      const [uPath, ...uRest] = u.split(/[?#]/);
+      const extMatch = ct.match(/image\/(?:x-)?(svg\+xml|svg|jpe?g|pjpeg|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|heic|heif|jp2|jpx|j2k)/) ||
+        uPath.match(/\.(svg|jpe?g|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k)$/i) ||
+        uRest.join("?").match(/\.(svg|jpe?g|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k)(?:[&#;]|$)/i);
+      const extRaw = (extMatch || [, "jpg"])[1].toLowerCase(); // bmp·tiff·heic를 jpg로 저장하면 열리지 않는 파일이 된다
+      let ext = /^(jpeg|jfif|pjpeg)$/.test(extRaw) ? "jpg" : extRaw === "tif" ? "tiff" : extRaw.startsWith("svg") ? "svg" : extRaw; // SVG를 jpg로 저장해 열리지 않는 파일로 만들지 않게
+      if (!extMatch) {
+        // 형식 표기도 주소 확장자도 없으면 내용 표식으로 가린다. 안 그러면 PNG·WebP·
+        // SVG까지 전부 jpg로 저장돼 열리지 않는 파일이 된다 (표기·확장자가 있으면 기존 우선순위 유지)
+        const b = new Uint8Array(buf.slice(0, 16));
+        const tag = (o, n) => String.fromCharCode(...b.slice(o, o + n));
+        if (head.includes("<svg")) ext = "svg";
+        else if (b[0] === 0x89 && tag(1, 3) === "PNG") ext = "png";
+        else if (b[0] === 0xff && b[1] === 0xd8) ext = "jpg";
+        else if (tag(0, 4) === "GIF8") ext = "gif";
+        else if (tag(0, 4) === "RIFF" && tag(8, 4) === "WEBP") ext = "webp";
+        else if (tag(0, 2) === "BM") ext = "bmp";
+        else if (tag(0, 4) === "II*\0" || tag(0, 4) === "MM\0*") ext = "tiff";
+        else if (tag(4, 4) === "ftyp") ext = /^(avif|avis)$/.test(tag(8, 4)) ? "avif"
+          : /^(heic|heix|heim|heis)$/.test(tag(8, 4)) ? "heic"
+          : /^(mif1|msf1|heif)$/.test(tag(8, 4)) ? "heif"
+          : /^(jp2 |jpx |j2k )$/.test(tag(8, 4)) ? "jp2" : ext;
+        else if ((b[0] === 0xff && b[1] === 0x0a) || tag(4, 4) === "JXL ") ext = "jxl";
+      }
       saveBlob([buf], "." + ext, `_${++imgCount}`);
-      try { doneHist.add(histKey(u)); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500))); } catch {}
+      // 다시 받은 이미지도 영상과 같이 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
+      try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500))); } catch {}
       return 1;
+      } finally { ts.done(); }
     } catch { // CORS로 막히면 새 탭에서 직접 저장, 팝업 차단이면 실패로 보고
+      if (controller?.signal.aborted) return -1; // 사용자가 취소한 경우 새 탭까지 열지 않는다
       const w = window.open(u, "_blank");
       if (w) { try { w.opener = null; } catch {} } // noopener를 쓰면 성공해도 null이 와 팝업 차단을 구분 못 하므로 연 뒤 끊음 (새 탭이 이 페이지를 조작하지 못하게)
       return w ? 0 : -1;
     }
   };
   const saveImgs = async (urls) => { // 1개씩 간격 없이 바로바로
+    // 이미지만 저장할 때는 다운로드용 controller가 없어 닫기(✕)가 저장을 못 멈췄다.
+    // 없을 때만 만들어 두고 끝나면 되돌린다 (영상 다운로드 중이면 그 controller를 그대로 씀)
+    const own = !controller;
+    // 이미지만 저장할 때도 실행 중으로 표시한다. 안 그러면 Esc로 패널만 사라지고
+    // 저장은 뒤에서 계속되거나, 북마크릿 재실행이 패널을 갈아치워도 저장이 겹치고,
+    // 저장 중 이미지 선택이 비활성화한 저장 버튼을 다시 켜 같은 이미지를 두 번 받는다
+    if (own) { controller = new AbortController(); panel._r = true; }
     const res = { saved: 0, opened: 0, failed: 0 };
-    for (const u of urls) {
-      const r = await saveImg(u);
-      if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
-    }
+    try {
+      for (const u of urls) {
+        if (controller.signal.aborted) break; // 취소 뒤 남은 이미지는 저장하지 않는다
+        const r = await saveImg(u);
+        if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
+      }
+    } finally { if (own) { controller = null; panel._r = false; } }
     return res;
   };
   imgBtn.onclick = () => {
@@ -669,7 +955,13 @@
     const addUrl = (u) => {
       if (!u || u.startsWith("data:")) return;
       if (/banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return;
-      try { urls.add(new URL(u, location.href).href); } catch {}
+      // 영상 후보와 같은 기준: 프래그먼트만 다른 같은 이미지가 중복으로 뜨지 않게 떼어 합친다
+      // 상대 주소(og:image·data-src·srcset 등)는 영상 후보와 같은 기준으로 문서
+      // 기준 주소(<base href> 포함)로 푼다. location.href로 풀면 base가 있는
+      // 페이지에서 엉뚱한 곳을 요청해 멀쩡한 이미지가 깨진 것으로 빠진다
+      try { const xu = new URL(u, doc.baseURI || location.href);
+        if (/^(?:javascript|vbscript|data|about|chrome):$/.test(xu.protocol)) return; // 영상 후보와 같은 기준: 가짜 주소는 새 탭으로 열어도 받을 이미지가 없다
+        xu.hash = ""; urls.add(xu.href); } catch {}
     };
     const srcsetBest = (ss) => { // srcset에서 가장 큰 후보
       if (!ss) return "";
@@ -684,36 +976,76 @@
           if (d[2]) parts.push([d[2].replace(/,$/, ""), 0]); // "400w,다음주소"처럼 붙은 경우
         } else parts.push([t.replace(/,$/, ""), 0]);
       }
-      parts.sort((a, b) => b[1] - a[1]);
-      return parts.length ? parts[0][0] : "";
+      // data: 자리표시자·가짜 스킴이 가장 큰 설명자를 달고 있으면 그걸 골라 addUrl에서
+      // 버려지고 뒤의 진짜 후보까지 잃는다. 받을 수 있는 후보 중에서만 가장 큰 것을 고른다
+      const real = parts.filter(([u]) => !/^(?:data|javascript|vbscript|about|chrome):/i.test(u));
+      real.sort((a, b) => b[1] - a[1]);
+      return real.length ? real[0][0] : "";
     };
     doc.querySelectorAll("img").forEach((im) => {
       // 배너·광고·로고·아이콘 제외, 받을 만한 이미지만
       const srcLow = (im.currentSrc || im.src || "").toLowerCase();
       if (/banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/.test(srcLow)) return;
-      if (im.naturalWidth && (im.naturalWidth < 200 || im.naturalHeight < 100)) return;
-      if (im.naturalWidth && im.naturalHeight) {
-        const ratio = im.naturalWidth / im.naturalHeight;
-        if (ratio > 4 || ratio < .2) return; // 배너 비율 제외
+      // 지연 로딩은 진짜 주소가 data-*에만 있고 src는 1x1·흐린 미리보기인 경우가 많다.
+      // 크기·비율 검사에서 바로 돌아가면 그 진짜 이미지를 통째로 놓친다 (data-srcset도 마찬가지)
+      const lazy = [srcsetBest(im.getAttribute("data-srcset")), srcsetBest(im.getAttribute("data-lazy-srcset")),
+        // data-original-src·data-actualsrc·data-hi-res-src·data-full-src·data-lazy에만
+        // 진짜 주소를 적는 지연 로딩 라이브러리도 있어 같은 목록으로 본다
+        ...["data-src", "data-original", "data-lazy-src", "data-url", "data-original-src",
+          "data-actualsrc", "data-hi-res-src", "data-full-src", "data-lazy"].map((a) => im.getAttribute(a))].filter(Boolean);
+      const tooSmall = im.naturalWidth && (im.naturalWidth < 200 || im.naturalHeight < 100);
+      const ratio = im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 0;
+      if (tooSmall || ratio > 4 || (ratio && ratio < .2)) { // 배너 비율 제외
+        // 자리 표시자로 보일 때만 data-*를 살린다. 크게 표시되는데 원본이 작거나
+        // placeholder·흐린 미리보기면 뒤에 진짜 이미지가 있다 (실제 작은 아이콘·배너는 기존대로 제외)
+        const placeholder = im.naturalWidth < 200 && (!srcLow || srcLow.startsWith("data:") ||
+          im.naturalWidth <= 2 || im.offsetWidth >= 200 ||
+          /placeholder|blank|spinner|loading|transparent|lqip|blur/.test(srcLow));
+        if (placeholder) lazy.forEach((u) => { if (u !== (im.currentSrc || im.src)) addUrl(u); });
+        return;
       }
       addUrl(im.currentSrc || im.src);
       addUrl(srcsetBest(im.srcset));
-      for (const a of ["data-src", "data-original", "data-lazy-src", "data-url"]) addUrl(im.getAttribute(a));
+      lazy.forEach(addUrl);
     });
     doc.querySelectorAll("picture source, video source").forEach((so) => addUrl(srcsetBest(so.srcset)));
+    // picture의 지연 로딩 주소는 source의 data-*에만 있는 경우가 있다 (video source의 data-src는 영상이라 제외)
+    doc.querySelectorAll("picture source").forEach((so) => {
+      addUrl(srcsetBest(so.getAttribute("data-srcset")));
+      addUrl(so.getAttribute("data-src"));
+    });
     doc.querySelectorAll("a[href]").forEach((a) => {
-      // 저장·표시 확장자(bmp·tiff·heic·heif 포함)와 수집 기준을 맞춤. svg 링크는 아이콘 노이즈라 기존대로 수집하지 않음
-      if (/\.(jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)(?:[?#&;]|$)/i.test(a.href)) addUrl(a.href); // ?file=pic.jpg&token= 형태도 이미지 링크로
+      // 저장·표시 확장자(bmp·tiff·heic·heif·jp2·jpx·j2k 포함)와 수집 기준을 맞춤. svg 링크는 아이콘 노이즈라 기존대로 수집하지 않음
+      if (/\.(jpe?g|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k)(?:[?#&;]|$)/i.test(a.href)) addUrl(a.href); // ?file=pic.jpg&token= 형태도 이미지 링크로
     });
-    doc.querySelectorAll("div,section,article,figure,span").forEach((e) => { // CSS 배경 이미지
-      const bg = getComputedStyle(e).backgroundImage;
-      // 배경이 여러 겹(url(...), url(...))이면 첫 겹만 수집됐다. 전부 수집한다
-      // (data:·광고·로고 제외는 addUrl이 그대로 적용)
-      if (bg) for (const m of bg.matchAll(/url\(["']?([^"')]+)["']?\)/g)) addUrl(m[1]);
+    doc.querySelectorAll("html,body,div,section,article,figure,span,header,footer,main,nav,aside,li,a,button").forEach((e) => { // CSS 배경 이미지 (html·body 페이지 배경, header·main 등 시맨틱 요소의 히어로 배경, 링크·버튼 썸네일 배경 포함)
+      // 히어로 배경은 요소 자체가 아니라 ::before/::after에 얹는 경우가 많아
+      // 요소 배경만 보면 그 이미지를 통째로 놓쳤다. 모든 요소의 의사 요소까지
+      // 보면 느려지므로 받을 만한 크기(200x100 이상, img 기준과 동일)일 때만 본다
+      const pseudos = e.offsetWidth >= 200 && e.offsetHeight >= 100 ? [null, "::before", "::after"] : [null];
+      for (const pseudo of pseudos) {
+        const bg = getComputedStyle(e, pseudo).backgroundImage;
+        // 배경이 여러 겹(url(...), url(...))이면 첫 겹만 수집됐다. 전부 수집한다
+        // (data:·광고·로고 제외는 addUrl이 그대로 적용)
+        // 따옴표 안 주소는 괄호가 든 파일명(photo(1).jpg)도 통째로 읽는다. 한 정규식으로
+        // )에서 끊으면 주소가 잘려 깨진 이미지로 버려진다 (따옴표 없는 주소는 )를 못 품음)
+        if (bg) for (const m of bg.matchAll(/url\(["']([^"']+)["']\)|url\(([^)]+)\)/g)) addUrl(m[1] || m[2]);
+      }
     });
-    const og = doc.querySelector('meta[property="og:image"]');
-    if (og) addUrl(og.content);
-    if (videoEl) addUrl(videoEl.poster);
+    // 썸네일 후보(thumbSrcs)와 같은 기준으로 og:image 변형·twitter:image도 수집한다.
+    // og:image만 보면 secure_url·twitter에만 적힌 대표 이미지를 추출에서 놓친다
+    doc.querySelectorAll('meta[property="og:image" i],meta[property="og:image:url" i],meta[property="og:image:secure_url" i],meta[name="twitter:image" i],meta[name="twitter:image:src" i]')
+      .forEach((m) => addUrl(m.content));
+    // 포스터는 첫 영상 것만 보면 여러 영상이 있는 페이지에서 나머지 영상의
+    // 포스터를 놓친다. 포스터가 적힌 모든 영상에서 수집한다 (광고·로고 제외는 addUrl 기준 유지)
+    doc.querySelectorAll("video[poster]").forEach((v) => addUrl(v.poster));
+    // SVG 안 <image href>와 미리 불러오기 링크에만 적힌 이미지는 img 태그가 없어
+    // 추출에서 빠졌다 (광고·로고·아이콘 제외는 addUrl 기준 유지)
+    doc.querySelectorAll("image").forEach((im) => addUrl(im.getAttribute("href") || im.getAttribute("xlink:href")));
+    doc.querySelectorAll('link[rel~="preload" i][as="image" i][href]').forEach((l) => addUrl(l.href));
+    // 이미지 버튼(<input type="image" src>)에만 적힌 이미지도 img 태그가 없어
+    // 추출에서 빠졌다 (광고·로고·아이콘 제외는 addUrl 기준 유지)
+    doc.querySelectorAll('input[type="image" i][src]').forEach((im) => addUrl(im.src));
     const imgUrls = [...urls]; // 전부 표시
     const imgRows = [];
     const imgAllBtn = el("button", `flex:1;min-height:28px;padding:0 10px;border-radius:14px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
@@ -735,7 +1067,8 @@
       });
       syncImgAllBtn();
       if (!addImgBtn.hidden) syncAddImgBtn();
-      if (!list.length) {
+      // 저장 중(panel._r) 선택을 바꿔도 비활성화한 저장 버튼이 다시 켜져 같은 이미지를 두 번 받지 않게
+      if (!list.length && !panel._r) {
         primaryBtn.disabled = !selectedImgs.size;
         primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
         primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
@@ -743,6 +1076,7 @@
           primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
           const r = await saveImgs([...selectedImgs]);
           primaryBtn.disabled = !selectedImgs.size;
+          primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
           setStatus(r.failed || r.opened
             ? `이미지 ${r.saved}개 저장` + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") + (r.failed ? ` · ${r.failed}개 실패` : "")
             : `완료 · 이미지 ${r.saved}개 저장`, r.failed ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
@@ -763,8 +1097,11 @@
         b.remove();
         const at = imgUrls.indexOf(u);
         if (at >= 0) imgUrls.splice(at, 1); // 전체 선택이 깨진 이미지를 다시 고르지 않게
+        // +로 이미 대기열에 넣은 뒤 깨진 경우도 빼야 영상 뒤에 깨진 이미지를 저장하려다
+        // 새 탭으로 열거나 실패로 세지 않는다 (선택 해제 뒤에도 대기열은 남는 구조라 따로 지움)
+        if (queuedImgs.delete(u) && !addImgBtn.hidden) syncAddImgBtn();
         if (selectedImgs.delete(u)) { // 선택된 뒤 깨진 경우 버튼 개수·상태를 실제 선택과 맞춤
-          if (!list.length) {
+          if (!list.length && !panel._r) {
             primaryBtn.disabled = !selectedImgs.size;
             primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
             primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
@@ -779,9 +1116,9 @@
       // 주소 전체에서 첫 확장자를 잡으면 .png 파일도 서명 쿼리의 file=photo.jpg 때문에 .jpg로,
       // 대문자 .JPEG는 .JPEG로 표시돼 실제 저장 파일명과 어긋난다
       const [iPath, ...iRest] = u.split(/[?#]/);
-      const iExt = ((iPath.match(/\.(svg|jpe?g|png|gif|webp|avif|bmp|tiff|heic|heif)$/i) ||
-        iRest.join("?").match(/\.(svg|jpe?g|png|gif|webp|avif|bmp|tiff|heic|heif)(?:[&#;]|$)/i) || [, "jpg"])[1])
-        .toLowerCase().replace("jpeg", "jpg");
+      const iExt = ((iPath.match(/\.(svg|jpe?g|jfif|apng|png|gif|webp|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k)$/i) ||
+        iRest.join("?").match(/\.(svg|jpe?g|jfif|apng|png|gif|webp|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k)(?:[&#;]|$)/i) || [, "jpg"])[1])
+        .toLowerCase().replace(/^(jpeg|jfif)$/, "jpg").replace(/^tif$/, "tiff");
       const resEl = el("small", wrap + `;font-size:11px;color:${C.sub}`, "해상도 확인 중");
       meta.append(
         el("b", wrap + ";font-size:13px;font-weight:600",
@@ -800,7 +1137,7 @@
         b.setAttribute("aria-checked", on ? "true" : "false");
         check.style.visibility = on ? "visible" : "hidden";
         refreshSelection();
-        if (!list.length) { // 동영상 없이 이미지만 받는 경우
+        if (!list.length && !panel._r) { // 동영상 없이 이미지만 받는 경우
           primaryBtn.disabled = !selectedImgs.size;
           primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
           primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
@@ -808,6 +1145,7 @@
             primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
             const r = await saveImgs([...selectedImgs]);
             primaryBtn.disabled = !selectedImgs.size;
+            primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
             setStatus(r.failed || r.opened
               ? `이미지 ${r.saved}개 저장` + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") + (r.failed ? ` · ${r.failed}개 실패` : "")
               : `완료 · 이미지 ${r.saved}개 저장`, r.failed ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
@@ -852,6 +1190,7 @@
   mini.append(miniRow, miniTrack, miniThumbs);
   card.append(mini);
   let miniFocused = false;
+  let choiceRow = null; // 이미 받은 항목 선택 행도 접힘/펼침에 함께 따라가게 (안 그러면 축소 패널 아래에 행이 남는다)
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
   // 접힘/펼침: 높이만 줄이면 내용이 순간 교체돼 스냅처럼 보인다.
   // 그래서 옛 내용과 미니 알약을 겹쳐 크로스페이드하면서 높이를 ease-in-out으로 잇는다.
@@ -879,11 +1218,11 @@
   const expand = () => {
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
-    const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
+    const old = [head, selBtnRow, listEl, progEl, imgBtn, actions, ...(choiceRow ? [choiceRow] : [])];
     const from = panel.offsetHeight;
     // 접을 때 none으로 덮은 display를 원래대로: selBtnRow까지 flex로 되돌리지 않으면
     // 전체 선택 행의 간격·너비가 깨지고, 추출 후 숨긴 이미지 버튼이 다시 나타난다
-    old.forEach((e) => { e.style.display = e === listEl || e === actions || e === selBtnRow ? "flex" : e === imgBtn && imgShown ? "none" : ""; });
+    old.forEach((e) => { e.style.display = e === listEl || e === actions || e === selBtnRow || e === choiceRow ? "flex" : e === imgBtn && imgShown ? "none" : ""; });
     if (statusEl.textContent) progEl.hidden = false; // 상태가 한 번도 없었으면 빈 진행 바를 보이지 않게
     progEl.style.opacity = "1";
     card.style.padding = "20px";
@@ -918,7 +1257,7 @@
   };
   const collapse = () => {
     if (morphing || mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
-    const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
+    const old = [head, selBtnRow, listEl, progEl, imgBtn, actions, ...(choiceRow ? [choiceRow] : [])];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "14px";
     card.style.position = "relative";
@@ -998,7 +1337,7 @@
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
   let vidLabel = ""; // 영상 몇 개 중 몇 번째인지
-  const infoRank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[MG]B/.test(part) ? 2 : 4; // 남은 시간·속도·받은 양·영상 개수 순
+  const infoRank = (part) => /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
   const setStatus = (txt, frac, say) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
     if (/남은/.test(txt)) { // 확대 패널도 축소 패널과 같은 순서: 남은 시간·속도·받은 양·영상 개수
@@ -1009,7 +1348,7 @@
     statusEl.textContent = txt;
     if (say) announce(txt);
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
-    miniPct.textContent = frac != null ? `↓ ${Math.round(frac * 100)}%` : "↓ " + txt.split(" · ")[0];
+    miniPct.textContent = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     const retrying = /재시도/.test(txt);
     const barColor = retrying ? "#ff9f0a" // 재시도 주황, 완료 초록, 실패 빨강, 취소 회색
       : /^완료/.test(txt) ? "#30d158"
@@ -1017,7 +1356,7 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
+    const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
       .sort((a, b) => infoRank(a) - infoRank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
     const cells = [];
     miniParts.forEach((part, i) => {
@@ -1053,6 +1392,7 @@
   cancelBtn.onclick = () => controller && controller.abort();
   pauseBtn.onclick = () => {
     panel._paused = !panel._paused;
+    if (barAnim) { if (panel._paused) barAnim.pause(); else barAnim.play(); } // 전체 크기를 모르는 파일의 불확정 바도 일시정지 표시와 함께 멈춤
     pauseBtn.textContent = panel._paused ? "재개" : "일시정지";
     pauseBtn.setAttribute("aria-pressed", panel._paused ? "true" : "false");
     if (panel._paused) setStatus("일시정지됨", null, true);
@@ -1070,53 +1410,72 @@
   async function fetchRetry(url, ctrl, handler, attempt = 0, range) {
     // 타임아웃은 응답 헤더까지만: 본문 전송까지 20초로 묶으면 느린 서버의 큰 FILE·세그먼트는
     // 몇 번 재시도해도 끝까지 못 받고 계속 처음부터 다시 시작한다
-    const tCtrl = AbortSignal.any ? new AbortController() : null; // 구형 브라우저는 타임아웃 없이 진행
     let timedOut = false, retryAfter = 0;
-    const timer = tCtrl ? setTimeout(() => { timedOut = true; tCtrl.abort(); }, 20000) : null;
+    const ts = headerTimeout(ctrl, 20000, () => { timedOut = true; });
     try {
       const res = await fetch(url, {
-        signal: tCtrl ? AbortSignal.any([ctrl.signal, tCtrl.signal]) : ctrl.signal,
+        signal: ts.signal,
         // 재시도마다 요청 형태를 바꿔 CORS/Referer 차단을 우회 시도
         credentials: attempt === 1 ? "omit" : undefined,
         referrerPolicy: attempt === 1 ? "no-referrer" : undefined,
         headers: range && attempt < 2 ? { Range: "bytes=" + range.join("-") } : undefined,
       });
-      clearTimeout(timer); // 헤더가 왔으면 본문은 걸리는 만큼 받는다
+      ts.headers(); // 헤더가 왔으면 본문은 걸리는 만큼 받는다 (취소 연결은 유지)
       if (!res.ok) { retryAfter = retryAfterMs(res.headers.get("retry-after")); try { res.body?.cancel(); } catch {} fail(res.status); }
       return await handler(res);
     } catch (err) {
-      clearTimeout(timer);
+      ts.headers();
       if (ctrl.signal.aborted) fail("stop");
       // 연결이 끊겨도 웬만하면 중지하지 않는다: 타임아웃·네트워크 오류·429·5xx는
       // 간격을 늘려가며 최대 8번까지 재시도 (403·404 같은 확정 오류는 바로 실패)
       // Range를 거부하는 서버(416)는 범위 없이 다시 받으면 되는 경우가 많다. 범위 헤더는
       // attempt 2부터 빠지므로 그때까지만 재시도하고, 연결 문제가 아니니 대기도 안내도 없이 바로 넘긴다
       const rangeRetry = range && attempt < 2 && err.message === "416";
-      const retryable = timedOut || err.name === "TypeError" || rangeRetry ||
+      // 2번째 시도는 자격증명·Referer를 뺀 형태라, 그 형태만 403·404로 거부하는
+      // 서버에선 원래 형태로 되돌릴 기회 없이 즉시 실패로 끝났다. 그때만 한 번
+      // 원래 형태로 다시 시도한다 (원래 형태의 403·404는 기존대로 즉시 실패)
+      const formRetry = attempt === 1 && /^(403|404)$/.test(err.message || "");
+      const retryable = timedOut || err.message === "stall" || err.name === "TypeError" || rangeRetry || formRetry ||
         /^(408|429|5\d\d)$/.test(err.message || "");
       if (retryable && attempt < 8) {
-        if (!panel._paused && !rangeRetry) setStatus(`연결 재시도 중 (${attempt + 1}/8)`, lastFrac);
+        if (!panel._paused && !rangeRetry && !formRetry) setStatus(`연결 재시도 중 (${attempt + 1}/8)`, lastFrac);
         // 대기를 잘게 나눠 취소가 최대 15초 늦게 먹지 않게 (간격·8번 재시도는 그대로)
-        const waitMs = rangeRetry ? 0 : Math.max(Math.min(1000 * 2 ** attempt, 15000), retryAfter); // 서버가 더 기다리라고 하면 그만큼 (최대 15초)
+        const waitMs = rangeRetry || formRetry ? 0 : Math.max(Math.min(1000 * 2 ** attempt, 15000), retryAfter); // 서버가 더 기다리라고 하면 그만큼 (최대 15초)
         for (let waited = 0; waited < waitMs && !ctrl.signal.aborted; waited += 200)
           await sleep(Math.min(200, waitMs - waited));
         if (ctrl.signal.aborted) fail("stop");
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
       }
-      fail(timedOut ? "time" : err.name === "TypeError" ? "CORS" : err.message);
-    }
+      fail(timedOut || err.message === "stall" ? "time" : err.name === "TypeError" ? "CORS" : err.message);
+    } finally { ts.done(); } // 재시도 재귀는 새 연결을 만들므로 옛 리스너를 놓아도 취소는 새 쪽으로 간다
   }
   const fetchBuf = (url, ctrl, range, onBytes) =>
     fetchRetry(url, ctrl, async (res) => {
+      // 206이어도 Content-Range가 없거나 요청 구간과 다르면(다른 오프셋·짧게 잘린 구간)
+      // 그대로 이어 붙인 파일이 조용히 손상된다. 416으로 던지면 fetchRetry가
+      // 범위 헤더를 빼고 전체를 다시 받아 fetchBuf가 구간을 잘라낸다
+      if (range && res.status === 206) {
+        const cr = (res.headers.get("content-range") || "").match(/^bytes\s+(\d+)-(\d+)\//i);
+        if (!cr || +cr[1] !== range[0] || +cr[2] !== range[1]) {
+          try { res.body?.cancel(); } catch {}
+          fail("416");
+        }
+      }
       // 받는 양을 실시간으로 세서 첫 세그먼트가 끝날 때까지 "준비 중"으로 멈춰 보이지 않게 한다.
       // 재시도하면 이미 센 양을 되돌려 이중으로 세지 않는다
       let counted = 0;
       const totalLen = range ? range[1] - range[0] + 1 : +(res.headers.get("content-length") || 0);
       const count = (n) => { if (onBytes && n) { counted += n; onBytes(n, totalLen); } };
+      // 구간 길이가 요청과 다르면(짧게 잘렸거나 더 길게 온 본문) 그대로 이어 붙인 파일이
+      // 조용히 손상된다. 416으로 던지면 fetchRetry가 범위 없이 전체를 다시 받아 잘라낸다
+      const checkRange = (out) => {
+        if (range && out.byteLength !== range[1] - range[0] + 1) fail("416");
+        return out;
+      };
       try {
         if (!res.body?.getReader) {
-          const buf = await res.arrayBuffer();
-          const out = range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf;
+          const buf = await withIdle(res.arrayBuffer(), () => res.body?.cancel());
+          const out = checkRange(range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf);
           count(out.byteLength);
           return out;
         }
@@ -1124,7 +1483,7 @@
         const chunks = [];
         let pos = 0, total = 0;
         for (;;) {
-          const { done, value } = await reader.read();
+          const { done, value } = await withIdle(reader.read(), () => reader.cancel());
           if (done) break;
           chunks.push(value);
           total += value.byteLength;
@@ -1132,11 +1491,23 @@
             count(Math.max(0, Math.min(pos + value.byteLength, range[1] + 1) - Math.max(pos, range[0])));
           else count(value.byteLength);
           pos += value.byteLength;
+          // Range를 무시하고 전체 파일을 200으로 주는 서버는 구간 끝까지만 읽고 끊는다.
+          // 안 그러면 구간마다 파일 전체를 받아 회선·메모리를 낭비한다 (잘라내는 결과는 동일)
+          if (range && res.status === 200 && pos > range[1]) {
+            try { await reader.cancel(); } catch {}
+            break;
+          }
+          // 206인데 구간보다 길게 보내는 서버는 끝까지 받아봐야 checkRange에서 416으로
+          // 버려진다. 넘는 순간 끊어 회선·메모리를 아낀다 (결과는 같은 416 재시도)
+          if (range && res.status === 206 && total > range[1] - range[0] + 1) {
+            try { await reader.cancel(); } catch {}
+            fail("416");
+          }
         }
         const buf = new Uint8Array(total);
         let off = 0;
         for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
-        return (range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf).buffer;
+        return checkRange(range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf).buffer;
       } catch (err) {
         if (onBytes && counted) onBytes(-counted);
         throw err;
@@ -1169,6 +1540,15 @@
     }
     return null;
   };
+  // CODECS에 영상 코덱이 없고 오디오·자막 코덱만 있으면 영상 변형이 아니다.
+  // 그런 변형이 BANDWIDTH가 커서 최고 화질로 뽑히면 본편 대신 오디오만 받는다.
+  // vp8·vp9 표기와 alac·aac 오디오는 DASH 종류 판정과 같은 기준으로 본다.
+  // DTS·TrueHD(mlpa) 오디오나 CEA 자막(c608)만 든 변형, wmv3·h264 표기 영상도 마찬가지다.
+  // 안 그러면 오디오 전용 변형이 본편으로 뽑히거나 영상+오디오 변형이 오디오로 밀린다
+  // 안 그러면 vp9+opus 변형이 오디오 전용으로 밀리거나 alac 전용 변형이 본편으로 뽑힌다
+  const nonVideoCodecs = (codecs) => !!codecs &&
+    !/(avc|hvc|hev|dvh|dva|vp0|vp8|vp9|av01|mp4v|theora|h264|h265|wmv3|vc-?1|divx|prores|mjpeg)/i.test(codecs) &&
+    /(mp4a|ac-3|ec-3|eac3|ac3|opus|vorbis|flac|alac|aac|dts|mlpa|truehd|samr|sawb|lpcm|ipcm|wvtt|stpp|tx3g|c608|c708)/i.test(codecs);
   const parseRange = (v, prevEnd) => {
     // 길이가 숫자가 아니면 범위 끝이 NaN이 돼 깨진 Range 헤더를 보낸다. 유효한 양의 정수
     // 길이·오프셋일 때만 범위를 쓰고, 아니면 범위 없이 전체를 받게 null을 돌려준다
@@ -1183,13 +1563,85 @@
 
   const fetchText = async (url, ctrl) => {
     const cached = textCache.get(url);
-    if (cached) {
+    // 선택해두고 오래 기다리면 미리 읽은 목록 안 변형·세그먼트 주소의 서명 토큰이
+    // 만료돼 403이 난다. 60초 넘은 미리 읽기는 버리고 새로 받는다 (바로 시작하면 그대로 씀)
+    if (cached && Date.now() - (cached._at || 0) > 60000) {
       textCache.delete(url);
-      const text = await Promise.race([cached, new Promise((_, rej) => ctrl.signal.addEventListener("abort", () => rej(new Error("stop")), { once: true }))]);
+      cached._ctrl?.abort();
+    } else if (cached) {
+      textCache.delete(url);
+      // 미리 읽기가 응답 없이 멈추면 타임아웃 있는 fetchRetry로 넘어가지 못하고
+      // "준비 중"에서 영원히 멈췄다. fetchRetry의 헤더 타임아웃(20초)과 같은 기준으로 끊고 다시 받는다
+      let text;
+      try {
+        text = await Promise.race([cached, sleep(20000).then(() => null),
+          new Promise((_, rej) => ctrl.signal.addEventListener("abort", () => rej(new Error("stop")), { once: true }))]);
+      } catch (err) { cached._ctrl?.abort(); throw err; } // 취소 뒤에도 미리 읽기 연결이 남아 회선을 쓰지 않게
       if (text) return text;
+      cached._ctrl?.abort(); // 타임아웃으로 포기한 미리 읽기가 뒤에서 계속 받아 재시도와 경쟁하지 않게
     }
-    return fetchRetry(url, ctrl, (res) => res.text());
+    // text()로 읽으면 헤더 뒤 본문 멈춤을 감지 못 해 재시도 없이 영원히 걸린다.
+    // readAll로 조각마다 idle을 재고, charset 표기는 text()와 같이 존중한다
+    return fetchRetry(url, ctrl, async (res) => decodeText(res, await readAll(res)));
   };
+  // 다국어 오디오·자막은 DEFAULT가 없으면 첫 번째(엉뚱한 언어일 수 있음)를 받았다.
+  // 브라우저 언어와 맞는 트랙을 먼저 고른다 (DEFAULT 지정은 그대로 존중)
+  // 트랙 언어가 ko_KR처럼 밑줄이거나 kor·eng 같은 3글자 코드면 브라우저 언어(ko)와
+  // 안 맞아 엉뚱한 언어 트랙을 받았다. 구분자와 흔한 3글자 코드를 같은 언어로 본다.
+  // 브라우저·문서 언어가 kor처럼 3글자로 적힌 경우도 2글자로 되돌려 같은 기준으로 맞춘다
+  // 흔한 언어만 적어 두면 ukr·nld·swe처럼 목록 밖 3글자 코드 트랙은 브라우저
+  // 언어(uk·nl·sv)와 안 맞아 엉뚱한 언어 오디오·자막을 받았다. 자주 나오는
+  // ISO 639-2 코드(서지용 변형 포함)를 같은 기준으로 넓힌다
+  const lang3 = { ko: "kor", en: "eng", ja: "jpn", zh: "zho|chi", es: "spa", fr: "fra|fre", de: "deu|ger", pt: "por", ru: "rus", it: "ita", ar: "ara", hi: "hin", vi: "vie", th: "tha", id: "ind",
+    ms: "msa|may", tl: "fil", uk: "ukr", nl: "nld|dut", sv: "swe", da: "dan", fi: "fin", no: "nor|nob|nno",
+    pl: "pol", cs: "ces|cze", el: "ell|gre", he: "heb", fa: "fas|per", ur: "urd", bn: "ben", ta: "tam",
+    te: "tel", ml: "mal", kn: "kan", mr: "mar", pa: "pan", gu: "guj", my: "mya|bur", km: "khm", lo: "lao",
+    ne: "nep", si: "sin", sw: "swa", am: "amh", az: "aze", kk: "kaz", uz: "uzb", bg: "bul", sr: "srp",
+    hr: "hrv", sk: "slk|slo", sl: "slv", lt: "lit", lv: "lav", et: "est", hu: "hun", ro: "ron|rum",
+    ca: "cat", eu: "eus|baq", gl: "glg", af: "afr", sq: "sqi|alb", hy: "hye|arm", ka: "kat|geo",
+    mn: "mon", ps: "pus", ku: "kur", yi: "yid" };
+  const normLang = (v) => {
+    const t = ((v || "").split(/[-_]/)[0] || "").toLowerCase();
+    // nb·nn은 no의 하위 표기, iw·in·ji는 옛 2글자 코드라 같은 언어로 본다
+    const alias = t === "nb" || t === "nn" ? "no" : t === "iw" ? "he" : t === "in" ? "id" : t === "ji" ? "yi" : null;
+    return alias || Object.keys(lang3).find((k) => lang3[k].split("|").includes(t)) || t;
+  };
+  // 브라우저 언어는 1순위만 보면, 1순위 트랙이 없을 때 2순위 언어가 있는데도
+  // 엉뚱한 언어(첫 트랙)를 받았다. 선호 목록 순서대로 순위를 매겨 고른다
+  const prefPairs = []; // [정규화된 언어, 문자·지역 하위 표기] — 같은 언어라도 변형이 다를 수 있다
+  for (const raw of (navigator.languages && navigator.languages.length
+    ? navigator.languages : [navigator.language || doc.documentElement.lang || ""])) {
+    const n = normLang(raw);
+    if (n && !prefPairs.some((p) => p[0] === n))
+      prefPairs.push([n, String(raw).toLowerCase().split(/[-_]/).slice(1)]);
+  }
+  const prefLangs = prefPairs.map((p) => p[0]);
+  const langRank = (v) => {
+    const t = normLang(v);
+    const i = t ? prefLangs.indexOf(t) : -1;
+    return i < 0 ? Infinity : i;
+  };
+  const langMatch = (v) => langRank(v) !== Infinity;
+  // 언어만 같다고 보면 zh-Hant(번체) 선호인데 먼저 적힌 zh-Hans(간체) 자막을 받거나
+  // pt-BR 선호인데 pt-PT 오디오를 받을 수 있다. 같은 언어 순위 안에서는 문자·지역
+  // 변형이 맞는 쪽, 변형 표기가 없는 쪽, 다른 변형 순으로 고른다
+  // (선호에 변형이 없으면 기존 순서 그대로, 문자 표기가 다르면 지역이 같아도 다른 변형)
+  const langSubRank = (v) => {
+    const i = langRank(v);
+    if (!Number.isFinite(i)) return 0;
+    const want = prefPairs[i][1];
+    if (!want.length) return 0;
+    const got = String(v || "").toLowerCase().split(/[-_]/).slice(1);
+    if (!got.length) return 1;
+    const script = (s) => s.find((x) => /^[a-z]{4}$/.test(x));
+    if (script(want) && script(got)) return script(want) === script(got) ? 0 : 2;
+    return got.some((g) => want.includes(g)) ? 0 : 2;
+  };
+  // CHARACTERISTICS·Role 없이 이름표(NAME·Label)에만 "English (SDH)"·"Commentary"·
+  // "Audio Description"처럼 적는 인코더도 있다. 이름만 보면 부분 트랙이 일반 트랙보다
+  // 먼저 적혔을 때 그걸 받으므로, HLS·DASH 같은 기준으로 부분 트랙으로 본다
+  // (부분 트랙만 있으면 기존 폴백대로 그걸 쓴다)
+  const partialName = (v) => /\b(sdh|forced|commentary|karaoke|captions?)\b|\[cc\]|\(cc\)|audio description|descriptive (audio|video)|described video|enhanced dialogue|dialogue boost|sign language|화면해설|코멘터리|청각장애인|수어/i.test(v || "");
   async function parsePlaylist(url, ctrl, depth = 0, parentVars = {}) {
     const text = await fetchText(url, ctrl);
     if (!text.includes("EXTM3U")) fail("bad");
@@ -1216,7 +1668,22 @@
         if (!is(line, "MEDIA:") || !attr(line, "URI")) continue;
         // TYPE·DEFAULT는 열거형이라 대소문자를 가리지 않는다 (URI·GROUP-ID 같은 값은 그대로 둠)
         media.push({ type: (attr(line, "TYPE") || "").toUpperCase(), group: attr(line, "GROUP-ID"),
-          uri: abs(sub(attr(line, "URI")), url), def: (attr(line, "DEFAULT") || "").toUpperCase() === "YES" });
+          uri: abs(sub(attr(line, "URI")), url),
+          // LANGUAGE 없이 ASSOC-LANGUAGE에만 언어를 적는 인코더도 있어 함께 본다 (없으면 언어 일치 선택이 빗나간다)
+          lang: attr(line, "LANGUAGE") || attr(line, "ASSOC-LANGUAGE"),
+          def: (attr(line, "DEFAULT") || "").toUpperCase() === "YES",
+          auto: (attr(line, "AUTOSELECT") || "").toUpperCase() === "YES",
+          // 같은 언어·DEFAULT 조건이면 채널 많은 오디오(5.1 등)가 최고 품질이다.
+          // CHANNELS를 안 보면 먼저 적힌 스테레오가 5.1을 이긴다 ("6/JOC"처럼 적히기도 함)
+          ch: Math.max(0, parseInt(attr(line, "CHANNELS")) || 0),
+          // FORCED 자막은 외국어 대사만 든 부분 자막이고, 화면해설 오디오는 해설이
+          // 섞인 트랙이라 본편 보조 트랙으로 받으면 안 된다. 소리 설명까지 든
+          // SDH 자막(describes-music-and-sound·transcribes-spoken-dialog만 적힌 경우 포함)도
+          // 일반 자막이 있으면 그쪽을 받는다.
+          // 부분 트랙만 있을 때만 폴백한다
+          partial: (attr(line, "FORCED") || "").toUpperCase() === "YES" ||
+            /describes-video|describes-music-and-sound|transcribes-spoken-dialog/i.test(attr(line, "CHARACTERISTICS") || "") ||
+            partialName(attr(line, "NAME")) });
       }
       // 변형이 AUDIO/SUBTITLES 그룹을 지정하면 그 그룹 안에서만 고른다. 그룹을 무시하면
       // 다국어 오디오가 여러 그룹일 때 엉뚱한 언어 트랙을 받을 수 있다. 그룹 지정이 없으면
@@ -1225,17 +1692,39 @@
         const all = media.filter((m) => m.type === type);
         let pool = group ? all.filter((m) => m.group === group) : all;
         if (group && !pool.length) pool = all.filter((m) => !m.group);
-        const hit = pool.find((m) => m.def) || pool[0]; // DEFAULT=YES 우선, 없으면 첫 번째
+        // 전체 트랙 안에서 DEFAULT=YES, 브라우저 언어, 첫 번째 순. 부분 트랙(FORCED·화면해설)만 있으면 그걸 쓴다
+        const full = pool.filter((m) => !m.partial);
+        // DEFAULT·언어 순서 안에서만 채널 수로 가른다 (자막은 ch가 0이라 먼저 나온 쪽 유지)
+        const best = (arr) => arr.reduce((a, m) => !a || m.ch > a.ch ? m : a, null);
+        // 언어 일치 안에서는 선호 순위(1순위>2순위)와 문자·지역 변형이 채널 수보다 먼저다
+        const bestLang = (arr) => arr.reduce((a, m) =>
+          !a || langRank(m.lang) < langRank(a.lang) ||
+          (langRank(m.lang) === langRank(a.lang) &&
+            (langSubRank(m.lang) < langSubRank(a.lang) ||
+             (langSubRank(m.lang) === langSubRank(a.lang) && m.ch > a.ch))) ? m : a, null);
+        // DEFAULT도 언어 일치도 없으면 AUTOSELECT=YES(플레이어가 자동 선택하는 트랙)를
+        // 먼저 적힌 트랙보다 먼저 고른다. 안 그러면 자동 선택 대상이 아닌 트랙을 받을 수 있다
+        const hit = best(full.filter((m) => m.def)) || bestLang(full.filter((m) => langMatch(m.lang))) ||
+          best(full.filter((m) => m.auto)) || best(full) ||
+          best(pool.filter((m) => m.def)) || bestLang(pool.filter((m) => langMatch(m.lang))) ||
+          best(pool.filter((m) => m.auto)) || best(pool);
         return hit ? hit.uri : null;
       };
-      let best = null, bestBw = -1, bestArea = -1, bestAudioGroup = null, bestSubGroup = null;
+      const variants = []; // 최고 화질부터 정렬해 두고, 그 변형 목록이 깨졌으면 다음 변형으로 넘어간다
       lines.forEach((line, idx) => {
         if (!is(line, "STREAM-INF")) return;
         const bwRaw = +attr(line, "BANDWIDTH");
-        const bw = Number.isFinite(bwRaw) && bwRaw > 0 ? bwRaw : 0; // 음수 BANDWIDTH면 유일한 변형도 bestBw(-1)를 못 넘어 통째로 빠진다
+        const avgRaw = +attr(line, "AVERAGE-BANDWIDTH");
+        // 음수 BANDWIDTH면 유일한 변형도 bestBw(-1)를 못 넘어 통째로 빠진다.
+        // BANDWIDTH 없이 AVERAGE-BANDWIDTH만 적는 인코더는 전부 0이 돼 해상도까지 없으면
+        // 첫 변형(보통 저화질)이 최고 화질로 뽑혔다. 없을 때만 평균값으로 대신 비교한다
+        const bw = Number.isFinite(bwRaw) && bwRaw > 0 ? bwRaw
+          : Number.isFinite(avgRaw) && avgRaw > 0 ? avgRaw : 0;
         const res = (attr(line, "RESOLUTION") || "").match(/(\d+)x(\d+)/i); // 1920X1080처럼 대문자 X인 인코더도
         const areaRaw = res ? +res[1] * +res[2] : 0; // BANDWIDTH 없거나 동률이면 해상도 면적으로 최고 화질 판정
         const area = Number.isFinite(areaRaw) ? areaRaw : 0; // 거대한 해상도는 Infinity 면적이 돼 이후 변형과 비교가 깨진다 (DASH areaOf와 같은 기준)
+        const frRaw = +attr(line, "FRAME-RATE"); // 대역폭·해상도까지 같으면 프레임레이트 높은 쪽이 최고 화질이다 (안 보면 먼저 적힌 30fps가 60fps를 이긴다)
+        const fr = Number.isFinite(frRaw) && frRaw > 0 ? frRaw : 0;
         // STREAM-INF와 주소 사이에 주석 줄(#로 시작하되 #EXT가 아닌 줄)이 끼면 그 변형이 통째로
         // 빠졌다. 주석만 건너뛰고, 다른 #EXT 태그가 오면 주소 없는 변형으로 보고 멈춘다
         let next = null;
@@ -1243,41 +1732,85 @@
           if (!lines[j].startsWith("#")) { next = lines[j]; break; }
           if (lines[j].startsWith("#EXT")) break;
         }
-        if (next && (bw > bestBw || (bw === bestBw && area > bestArea))) {
-          bestBw = bw;
-          bestArea = area;
-          best = abs(sub(next), url);
-          bestAudioGroup = attr(line, "AUDIO");
-          bestSubGroup = attr(line, "SUBTITLES");
-        }
+        if (!next) return;
+        const codecs = attr(line, "CODECS") || "";
+        variants.push({ bw, area, fr, url: abs(sub(next), url),
+          audioGroup: attr(line, "AUDIO"), subGroup: attr(line, "SUBTITLES"),
+          videoGroup: attr(line, "VIDEO"),
+          // 영상+오디오 코덱이 함께 적힌 변형은 소리까지 든 파일이다
+          muxed: /(avc|hvc|hev|dvh|dva|vp0|vp8|vp9|av01|mp4v|theora|h264|h265|wmv3|vc-?1|divx|prores|mjpeg)/i.test(codecs) &&
+            /(mp4a|ac-3|ec-3|eac3|ac3|opus|vorbis|flac|alac|aac|dts|mlpa|truehd|samr|sawb|lpcm|ipcm)/i.test(codecs),
+          nonVideo: nonVideoCodecs(codecs) });
       });
-      if (!best) fail("no");
-      const audioUrl = pickMedia("AUDIO", bestAudioGroup);
-      const subUrl = pickMedia("SUBTITLES", bestSubGroup);
-      const v = await parsePlaylist(best, ctrl, depth + 1, vars);
+      // 영상 변형 먼저(오디오 전용은 영상 변형이 없을 때만), 그 안에서 최고 화질 순.
+      // 최고 화질 변형의 목록만 404·손상인 서버는 낮은 변형이면 받을 수 있는데도
+      // 전체가 실패했다. 같은 주소 중복은 한 번만, 서버가 통째로 죽은 경우를 위해
+      // 시도는 4개까지만 하고, 전부 실패하면 최고 화질의 실패 이유를 그대로 알린다
+      // CODECS가 오디오뿐이어도 VIDEO 그룹이 있으면 영상은 그 렌디션에 따로 있어
+      // 오디오 전용 변형으로 밀어내면 안 된다 (아래에서 영상 렌디션을 본편으로 받음)
+      const ordered = [...new Map(variants
+        .sort((a, b) => ((a.nonVideo && !a.videoGroup) - (b.nonVideo && !b.videoGroup)) || (b.bw - a.bw) || (b.area - a.area) || (b.fr - a.fr))
+        .map((v) => [v.url, v])).values()].slice(0, 4);
+      if (!ordered.length) fail("no");
+      let v = null, chosen = null, firstErr = null;
+      for (const candVar of ordered) {
+        try { v = await parsePlaylist(candVar.url, ctrl, depth + 1, vars); chosen = candVar; break; }
+        catch (err) { if (ctrl.signal.aborted) throw err; firstErr = firstErr || err; }
+      }
+      if (!v) throw firstErr;
+      // AUDIO 그룹을 지정하지 않은 muxed 변형은 이미 소리가 들어 있어, 다른 변형용
+      // 오디오 렌디션을 또 받으면 같은 소리가 중복 파일로 저장된다 (자막은 이득이라 유지).
+      // CODECS 표기가 없어 muxed인지 모르면 기존대로 오디오를 받는다
+      const audioUrl = chosen.muxed && !chosen.audioGroup ? null : pickMedia("AUDIO", chosen.audioGroup);
+      const subUrl = pickMedia("SUBTITLES", chosen.subGroup);
+      // 보조 트랙 목록을 못 읽으면 조용히 빼지 않고 세어 완료 문구에 알린다
+      // (다운로드 단계 실패만 세면 오디오 없는 파일이 그냥 "완료"로 보인다). 취소는 그대로 던진다
+      v.auxFailed = v.auxFailed || 0;
+      // 변형 자체는 오디오뿐이고 영상은 VIDEO 그룹 렌디션에 따로 있는 마스터는
+      // 변형 세그먼트만 받으면 소리만 있는 파일이 완료로 저장된다. 영상 렌디션을
+      // 본편으로 받고 변형 세그먼트는 오디오로 돌린다 (AUDIO 그룹이 따로 있으면 그쪽 우선,
+      // 영상 렌디션을 못 읽으면 오디오만이라도 받고 빠졌음을 완료 문구에 알린다)
+      const videoUrl = chosen.nonVideo && chosen.videoGroup ? pickMedia("VIDEO", chosen.videoGroup) : null;
+      if (videoUrl) {
+        try {
+          const vv = await parsePlaylist(videoUrl, ctrl, depth + 1, vars);
+          if (!audioUrl) v.audio = vv.audio || v.segs;
+          if (vv.subs && !v.subs) v.subs = vv.subs;
+          v.live = v.live || vv.live;
+          v.auxFailed += vv.auxFailed || 0;
+          v.segs = vv.segs;
+        } catch (err) { if (ctrl.signal.aborted) throw err; v.auxFailed++; }
+      }
       if (audioUrl && !v.audio) {
-        try { v.audio = (await parsePlaylist(audioUrl, ctrl, depth + 1, vars)).segs; } catch {}
+        try { v.audio = (await parsePlaylist(audioUrl, ctrl, depth + 1, vars)).segs; }
+        catch (err) { if (ctrl.signal.aborted) throw err; v.auxFailed++; }
       }
       if (subUrl && !v.subs) {
-        try { v.subs = (await parsePlaylist(subUrl, ctrl, depth + 1, vars)).segs; } catch {}
+        try { v.subs = (await parsePlaylist(subUrl, ctrl, depth + 1, vars)).segs; }
+        catch (err) { if (ctrl.signal.aborted) throw err; v.auxFailed++; }
       }
       return v;
     }
     let keyUrl = null, keyIv = null, keyBad = false, mapUrl = null, mapRange = null, seq = 0;
-    let segRangeRaw = null, prevEnd = 0, prevUri = null;
+    let segRangeRaw = null, prevEnd = 0, prevUri = null, gapNext = false, segIdx = 0;
     const segs = [];
     for (const line of lines) {
       if (!line.startsWith("#")) {
+        const idx = segIdx++; // IV 파생용 미디어 시퀀스는 건너뛴 구간까지 세어야 한다
+        // EXT-X-GAP은 다음 구간이 없음을 알리는 표시라 주소가 있어도 받을 수 없다.
+        // 받으려 하면 404 재시도 끝에 전체가 실패하므로 건너뛰고 나머지를 받는다
+        if (gapNext) { gapNext = false; segRangeRaw = null; prevUri = null; prevEnd = 0; continue; }
         if (keyBad) fail("enc"); // FairPlay 등 KEYFORMAT이 identity가 아닌 키는 원본 키가 아니라 복호화에 쓸 수 없음
         const uri = abs(sub(line), url);
         // BYTERANGE 오프셋 생략은 같은 파일의 이전 구간 바로 뒤를 뜻한다.
         // 파일이 바뀌었는데 이전 파일 끝에서 이어받으면 엉뚱한 구간을 받는다
         const range = segRangeRaw ? parseRange(segRangeRaw, uri === prevUri ? prevEnd : 0) : null;
-        segs.push({ u: uri, k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: range });
+        segs.push({ u: uri, k: keyUrl, v: keyIv, n: seq + idx, m: mapUrl, mr: mapRange, r: range });
         prevUri = uri;
         prevEnd = range ? range[1] + 1 : 0;
         segRangeRaw = null;
-      } else if (is(line, "MEDIA-SEQUENCE:")) {
+      } else if (line === "#EXT-X-GAP" || is(line, "GAP:")) gapNext = true;
+      else if (is(line, "MEDIA-SEQUENCE:")) {
         const seqRaw = +line.split(":")[1];
         seq = Number.isSafeInteger(seqRaw) && seqRaw >= 0 ? seqRaw : 0; // 음수·소수면 IV 파생이 깨져 복호화가 실패한다
       }
@@ -1295,7 +1828,7 @@
         // 같은 구간에 identity 키와 FairPlay 키를 함께 적는 플레이리스트도 있어, 비-identity는
         // 바로 실패하지 않고 표시만 해둔다. 뒤이어 identity 키가 오면 그걸 쓰고, 세그먼트가
         // 먼저 오면 그때 enc로 실패한다 (엉뚱한 키로 복호화해 손상 파일을 저장하지 않게)
-        else if (keyFormat && keyFormat !== "identity") { keyUrl = keyIv = null; keyBad = true; }
+        else if (keyFormat && keyFormat.toLowerCase() !== "identity") { keyUrl = keyIv = null; keyBad = true; } // IDENTITY처럼 대문자로 적는 인코더도 원본 키로 본다
         else if (method === "AES-128") {
           if (!attr(line, "URI")) fail("enc"); // 키 주소가 없으면 "null"을 키로 받아 복호화가 깨진다
           keyUrl = abs(sub(attr(line, "URI")), url); keyIv = attr(line, "IV"); keyBad = false;
@@ -1304,7 +1837,9 @@
       }
     }
     if (!segs.length) fail("no");
-    return { segs, audio: null, subs: null };
+    // ENDLIST가 없으면 라이브·이벤트 방송이라 지금 목록에 있는 구간만 받는다.
+    // 그냥 "완료"로 표시하면 전체를 받은 줄 알게 되므로 완료 문구에 알린다
+    return { segs, audio: null, subs: null, live: !lines.some((l) => l.startsWith("#EXT-X-ENDLIST")) };
   }
 
 
@@ -1312,7 +1847,6 @@
   async function parseDash(url, ctrl) {
     const text = await fetchText(url, ctrl);
     if (!text.includes("<MPD")) fail("bad");
-    if (text.includes("ContentProtection")) fail("DRM");
     const xml = new DOMParser().parseFromString(text, "text/xml");
     const baseOf = (node, parentBase) => {
       const b = [...node.children].find((c) => c.tagName === "BaseURL");
@@ -1328,14 +1862,41 @@
       return Number.isFinite(total) ? total : 0; // 거대한 길이는 Infinity가 돼 세그먼트 루프가 끝나지 않는다
     };
     const dur = parseDur(xml.documentElement.getAttribute("mediaPresentationDuration"));
+    const periods = [...xml.querySelectorAll("Period")];
+    // Period 길이가 생략된 MPD는 다음 Period 시작 시각과의 차이, 마지막 Period는
+    // 전체 길이에서 시작 시각을 뺀 값으로 구한다. 안 그러면 duration 기반
+    // SegmentTemplate에서 Period마다 전체 길이만큼 세그먼트를 세어 뒷부분이
+    // 중복되거나 없는 주소를 요청한다 (시작 시각 정보가 없으면 0으로 두고 호출 쪽 폴백 유지)
+    const periodDur = (period) => {
+      const explicit = parseDur(period.getAttribute("duration"));
+      if (explicit) return explicit;
+      const idx = periods.indexOf(period);
+      if (idx > 0 && !period.hasAttribute("start")) return 0; // 시작을 모르면 차이도 못 구한다
+      const start = parseDur(period.getAttribute("start")); // 첫 Period는 생략하면 0
+      const next = periods[idx + 1];
+      if (next && next.hasAttribute("start")) {
+        const diff = parseDur(next.getAttribute("start")) - start;
+        if (diff > 0) return diff;
+      }
+      return idx === periods.length - 1 && dur > start ? dur - start : 0;
+    };
     const buildSegs = (adapt, adaptBase, period) => {
-      const reps = [...adapt.children].filter((c) => c.tagName === "Representation");
+      // ContentProtection은 Representation마다 다를 수 있다 (고화질만 DRM이고
+      // 낮은 화질은 열려 있는 경우). 보호된 것만 빼고 받을 수 있는 것 중에서 고른다.
+      // AdaptationSet 자체에 붙은 보호는 호출 쪽에서 트랙 전체를 제외한다
+      const openReps = [...adapt.children].filter((c) => c.tagName === "Representation" &&
+        !c.getElementsByTagName("ContentProtection").length);
+      // dependencyId가 있는 Representation은 다른 층(기본 층) 없이는 재생이 안 되는
+      // 보강 층이라, 대역폭이 크다고 그걸 고르면 못 여는 파일이 된다. 기본 층이 있으면 그쪽만 본다
+      const baseReps = openReps.filter((c) => !c.getAttribute("dependencyId"));
+      const reps = baseReps.length ? baseReps : openReps;
       if (!reps.length) return null;
       // BANDWIDTH가 없거나 동률이면 해상도 면적으로 판정 (HLS 변형 선택과 같은 기준).
       // width/height는 Representation이 아니라 AdaptationSet에만 있는 MPD도 있어 둘 다 본다
       const areaOf = (r) => { // 음수 너비·높이가 곱해지면 양수 면적이 돼 엉뚱한 Representation이 최고 화질로 뽑힌다
-        const w = +r.getAttribute("width") || +adapt.getAttribute("width") || 0;
-        const h = +r.getAttribute("height") || +adapt.getAttribute("height") || 0;
+        // AdaptationSet에는 width/height 대신 maxWidth/maxHeight만 적는 MPD도 있다
+        const w = +r.getAttribute("width") || +adapt.getAttribute("width") || +adapt.getAttribute("maxWidth") || 0;
+        const h = +r.getAttribute("height") || +adapt.getAttribute("height") || +adapt.getAttribute("maxHeight") || 0;
         const area = w > 0 && h > 0 ? w * h : 0;
         return Number.isFinite(area) ? area : 0; // 거대한 너비·높이는 Infinity 면적이 돼 비교가 NaN으로 깨진다
       };
@@ -1343,7 +1904,34 @@
         const bw = +r.getAttribute("bandwidth");
         return Number.isFinite(bw) && bw > 0 ? bw : 0;
       };
-      const rep = reps.sort((a, b) => (bwOf(b) - bwOf(a)) || (areaOf(b) - areaOf(a)))[0];
+      // Representation 쪽 값이 0·빈 값·깨진 표기면 AdaptationSet 쪽 값으로 폴백한다
+      // (areaOf와 같은 기준). 안 그러면 세트에 적힌 60fps·5.1·48kHz가 0으로 읽혀
+      // 대역폭 동률에서 낮은 쪽이 최고 품질로 뽑힌다
+      const frOf = (r) => { // HLS FRAME-RATE와 같은 기준: 대역폭·해상도 동률이면 프레임레이트 높은 쪽 (30000/1001 같은 분수 표기도 읽는다)
+        for (const v of [r.getAttribute("frameRate"), adapt.getAttribute("frameRate"), adapt.getAttribute("maxFrameRate")]) {
+          const [n, d] = String(v || "").split("/").map(Number);
+          const fr = d ? n / d : n;
+          if (Number.isFinite(fr) && fr > 0) return fr;
+        }
+        return 0;
+      };
+      const chOf = (r) => { // HLS CHANNELS와 같은 기준: 대역폭 동률이면 채널 많은 오디오(5.1 등)가 최고 품질이다
+        for (const el of [...r.children, ...adapt.children]) {
+          if (el.tagName !== "AudioChannelConfiguration") continue;
+          const v = (el.getAttribute("value") || "").trim();
+          const ch = /^\d+$/.test(v) ? +v : v === "5.1" ? 6 : v === "7.1" ? 8 : 0;
+          if (ch > 0) return ch;
+        }
+        return 0;
+      };
+      const srOf = (r) => { // 대역폭·채널 수까지 같으면 샘플링 레이트 높은 오디오가 최고 품질이다 (목록 표기면 가장 큰 값)
+        for (const v of [r.getAttribute("audioSamplingRate"), adapt.getAttribute("audioSamplingRate")]) {
+          const nums = String(v || "").split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+          if (nums.length) return Math.max(...nums);
+        }
+        return 0;
+      };
+      const rep = reps.sort((a, b) => (bwOf(b) - bwOf(a)) || (areaOf(b) - areaOf(a)) || (frOf(b) - frOf(a)) || (chOf(b) - chOf(a)) || (srOf(b) - srOf(a)))[0];
       const repBase = baseOf(rep, adaptBase);
       // SegmentTemplate/List는 Period 자식으로만 있을 수도 있다 (없으면 단일 파일로 오인해 엉뚱한 주소를 받음)
       const tmpls = [rep, adapt, period]
@@ -1354,6 +1942,12 @@
       };
       const list = [...rep.children, ...adapt.children, ...period.children]
         .find((c) => c.tagName === "SegmentList");
+      // 세그먼트 정보는 가장 낮은 단계(Representation>AdaptationSet>Period)의 것이 이긴다.
+      // 단계와 무관하게 Template부터 보면, Representation에 SegmentList·SegmentBase가
+      // 있는데도 AdaptationSet Template 주소로 받아 없는 파일을 요청한다
+      const segKind = [rep, adapt, period]
+        .map((n) => [...n.children].find((c) => /^(SegmentTemplate|SegmentList|SegmentBase)$/.test(c.tagName))?.tagName)
+        .find(Boolean);
       // %0Nd 자리 채움은 Number만이 아니라 Time·Bandwidth에도 붙을 수 있고, $$는 이스케이프된 $다.
       // 한 번에 치환해야 "$$Number$"의 안쪽이나 RepresentationID 값 안의 $Number$가
       // 자리표시자로 다시 치환되지 않는다. 자리 채움 폭은 20으로 제한: %0999999999d면
@@ -1366,7 +1960,11 @@
           : String(name === "Bandwidth" ? bwOf(rep) || "" : name === "Number" ? num : Math.round(time))
               .padStart(Math.min(+w || 0, 20), "0"));
       const segs = [];
-      if (tmpls.length) {
+      const byteRange = (v) => {
+        const m = (v || "").match(/^(\d+)-(\d+)$/);
+        return m && Number.isSafeInteger(+m[1]) && Number.isSafeInteger(+m[2]) && +m[2] >= +m[1] ? [+m[1], +m[2]] : null; // 거대한 범위는 Infinity Range 헤더가 된다
+      };
+      if (segKind === "SegmentTemplate") {
         const init = tAttr("initialization");
         const media = tAttr("media");
         if (!media) return null;
@@ -1375,45 +1973,56 @@
         const startAttr = tAttr("startNumber");
         const startRaw = startAttr == null ? 1 : +startAttr;
         const startNumber = Number.isSafeInteger(startRaw) && startRaw >= 0 ? startRaw : 1; // 명시적 0은 유지, 문자·음수·소수는 $Number$에 그대로 들어가 404가 난다
+        // presentationTimeOffset이 있으면 $Time$·타임라인 t는 0이 아니라 그 값부터 시작한다
+        const ptoRaw = +tAttr("presentationTimeOffset");
+        const pto = Number.isFinite(ptoRaw) && ptoRaw > 0 ? ptoRaw : 0;
         const timeline = tmpls.flatMap((t) => [...t.children])
           .find((c) => c.tagName === "SegmentTimeline");
         const times = [];
         if (timeline) {
           let t = 0;
-          for (const seg of timeline.children) {
+          const sEls = [...timeline.children];
+          sEls.forEach((seg, si) => {
             const tRaw = seg.getAttribute("t") ? +seg.getAttribute("t") : NaN;
             if (Number.isFinite(tRaw) && tRaw >= 0) t = tRaw; // 문자 t면 이후 $Time$이 전부 NaN 주소가 된다
             const d = +seg.getAttribute("d");
-            if (!Number.isFinite(d) || d <= 0) continue; // d가 없거나 0·음수면 같은 세그먼트를 중복으로 받는다
+            if (!Number.isFinite(d) || d <= 0) return; // d가 없거나 0·음수면 같은 세그먼트를 중복으로 받는다
             const rRaw = +seg.getAttribute("r");
-            const r = rRaw > 0 ? Math.floor(rRaw) : rRaw === -1 ? -1 : 0; // -2 같은 잘못된 음수면 세그먼트가 통째로 빠진다 (-1은 기존대로 둠)
+            let r = rRaw > 0 ? Math.floor(rRaw) : rRaw === -1 ? -1 : 0; // -2 같은 잘못된 음수면 세그먼트가 통째로 빠진다
+            if (r === -1) { // r=-1은 다음 S 시작이나 Period 끝까지 반복한다는 뜻이라 그대로 두면 구간이 통째로 빠진다
+              const nextT = sEls.slice(si + 1).map((s) => +s.getAttribute("t"))
+                .find((v) => Number.isFinite(v) && v > t);
+              // 끝 시각은 t와 같은 기준(presentationTimeOffset 포함)으로 맞춰야 한다.
+              // 오프셋을 빼면 그만큼 세그먼트가 모자란 채 "완료"로 저장된다
+              const pd = periodDur(period);
+              const endT = nextT ?? (pd ? pto + pd * timescale : 0);
+              r = endT > t ? Math.ceil((endT - t) / d) - 1 : 0; // 끝을 모르면 최소 1개는 받는다
+            }
             for (let i = 0; i <= r && times.length < 20000; i++) {
               if (!Number.isFinite(t)) break; // 거대한 d를 더하면 t가 Infinity가 돼 $Time$ 주소가 깨진다
               times.push(t); t += d;
             }
-          }
+          });
         } else {
           const segDurRaw = +tAttr("duration");
           const segDur = Number.isFinite(segDurRaw) && segDurRaw > 0 ? segDurRaw / timescale : 0; // 음수·Infinity duration이면 세그먼트가 비거나 루프가 끝나지 않는다
-          const totalDur = parseDur(period.getAttribute("duration")) || dur; // MPD 전체 길이가 없으면 Period 길이로 세그먼트 수를 셈
+          const totalDur = periodDur(period) || dur; // Period 길이를 구할 수 없으면 기존대로 전체 길이로 셈
           if (!Number.isFinite(segDurRaw) || segDurRaw <= 0 || !totalDur) return null; // duration 자체가 잘못됐으면 기존대로 제외
           // segDur가 0으로 언더플로하거나 Infinity로 넘치면 세그먼트가 통째로 빠졌다.
           // $Time$은 timescale 단위라 i*duration이 정확하고, 개수는 최소 1개·상한 20000으로 묶는다
           const count = Math.max(1, Math.min(Math.ceil(totalDur / segDur) || 1, 20000));
-          for (let i = 0; i < count && Number.isFinite(i * segDurRaw); i++) times.push(i * segDurRaw); // 거대한 duration이면 $Time$이 Infinity가 되지 않게
+          // $Time$은 presentationTimeOffset부터 시작한다. 무시하면 첫 세그먼트부터
+          // 없는 주소를 요청해 404가 난다
+          for (let i = 0; i < count && Number.isFinite(pto + i * segDurRaw); i++) times.push(pto + i * segDurRaw); // 거대한 duration이면 $Time$이 Infinity가 되지 않게
         }
         times.forEach((t, i) => segs.push({
           u: abs(fill(media, startNumber + i, t), repBase),
           m: init ? abs(fill(init, startNumber, 0), repBase) : null,
           mr: null, k: null, v: null, n: i, r: null,
         }));
-      } else if (list) {
+      } else if (segKind === "SegmentList" && list) {
         // mediaRange/range를 무시하면 범위 지정된 단일 파일을 세그먼트마다 전체로 중복 다운로드한다.
         // 서버가 Range를 무시해 200으로 전체를 줘도 fetchBuf가 범위를 잘라내므로 중복 적재는 없다
-        const byteRange = (v) => {
-          const m = (v || "").match(/^(\d+)-(\d+)$/);
-          return m && Number.isSafeInteger(+m[1]) && Number.isSafeInteger(+m[2]) && +m[2] >= +m[1] ? [+m[1], +m[2]] : null; // 거대한 범위는 Infinity Range 헤더가 된다
-        };
         const initEl = [...list.children].find((c) => c.tagName === "Initialization");
         const initSrc = initEl && initEl.getAttribute("sourceURL");
         const init = initSrc ? abs(initSrc, repBase) : null;
@@ -1425,31 +2034,163 @@
             r: byteRange(seg.getAttribute("mediaRange")),
           }));
       } else {
-        // 세그먼트 없는 단일 파일 Representation
-        segs.push({ u: repBase, m: null, mr: null, k: null, v: null, n: 0, r: null });
+        // SegmentBase는 단일 파일이지만 초기화 구간이 별도 파일(sourceURL)에 있을 수 있다.
+        // 그걸 빼고 본문만 저장하면 플레이어가 못 여는 파일이 된다 (같은 파일 안 구간이면
+        // 전체를 받으므로 그대로 둔다)
+        const segBase = [rep, adapt, period]
+          .map((n) => [...n.children].find((c) => c.tagName === "SegmentBase")).find(Boolean);
+        const initEl = segBase && [...segBase.children].find((c) => c.tagName === "Initialization");
+        const initSrc = initEl && initEl.getAttribute("sourceURL");
+        const initUrl = initSrc ? abs(initSrc, repBase) : null;
+        const init = initUrl && initUrl !== repBase ? initUrl : null; // 본문과 같은 파일이면 전체에 이미 포함돼 중복으로 붙이지 않는다
+        segs.push({ u: repBase, m: init, mr: init ? byteRange(initEl.getAttribute("range")) : null,
+          k: null, v: null, n: 0, r: null });
       }
+      if (segs.length) { segs.bw = bwOf(rep); segs.area = areaOf(rep); segs.fr = frOf(rep); segs.ch = chOf(rep); segs.sr = srOf(rep); } // AdaptationSet이 여러 개면 세트끼리도 대역폭·해상도·프레임레이트·채널 수로 비교한다
       return segs.length ? segs : null;
     };
-    let video = null, audio = null;
-    for (const period of xml.querySelectorAll("Period")) {
+    let video = null, audio = null, subs = null, drmVideo = false, auxFailed = 0;
+    // 자막 mimeType이 application/dfxp+xml(TTML 프로파일)·application/webvtt·
+    // application/x-srt로 오는 MPD는 text·ttml 표기가 없어 자막 세트가 종류 모름
+    // 폴백으로 동영상 자리를 차지하거나 DRM 자막이 본편 DRM으로 표시됐다
+    const isSubMime = (m) => /text|ttml|dfxp|webvtt|subrip|x-srt/.test(m);
+    // Role 없이 Accessibility로만 부분 트랙을 알리는 MPD도 있다. AudioPurposeCS
+    // 값 1=시각장애인용(화면해설)·2=청각장애인용(SDH·대사 강조)·8=대사 강조라
+    // 본편 트랙이 아니고, Accessibility 값에 Role 단어를 그대로 적는 경우도 같은 기준으로 본다
+    const accessPartial = (adapt, words) => [...adapt.children].some((c) => {
+      if (c.tagName !== "Accessibility") return false;
+      const v = (c.getAttribute("value") || "").trim();
+      if (/AudioPurposeCS/i.test(c.getAttribute("schemeIdUri") || "") && /^[128]$/.test(v)) return true;
+      return words.test(v);
+    });
+    // Role·Accessibility로 본편(main, AudioPurposeCS 0)이라고 알리는 세트가 있으면
+    // 같은 언어의 alternate(다른 버전) 세트가 대역폭만으로 본편을 이기지 않게 한다.
+    // alternate 자체는 다른 언어 본편일 수 있어 부분 트랙으로 빼지는 않는다
+    const mainRole = (adapt) => [...adapt.children].some((c) => {
+      const v = (c.getAttribute("value") || "").trim();
+      if (c.tagName === "Role") return /^main$/i.test(v);
+      return c.tagName === "Accessibility" &&
+        (/^main$/i.test(v) || (/AudioPurposeCS/i.test(c.getAttribute("schemeIdUri") || "") && v === "0"));
+    });
+    // Label에만 부분 트랙임을 적는 MPD도 HLS NAME과 같은 기준으로 본다
+    const labelPartial = (adapt) => [...adapt.children].some((c) =>
+      c.tagName === "Label" && partialName(c.textContent));
+    // Period가 여러 개인 MPD(광고 삽입·이어 붙인 본편 등)는 Period가 시간 순서대로
+    // 이어진다. 첫 Period에서 멈추면 뒷부분이 통째로 빠진 채 "완료"로 저장되므로,
+    // Period마다 영상·오디오를 하나씩 골라 뒤에 이어 붙인다
+    for (const period of periods) {
       const periodBase = baseOf(period, mpdBase);
+      const periodVideoCands = []; let periodDrmAudio = false; // kind 2=영상 명시, 1=종류 모름 폴백
+      const periodAudioCands = []; // 다국어 오디오는 Period 안에서 언어까지 보고 고른다 (HLS와 같은 기준)
+      const periodSubCands = []; let periodDrmSub = false; // DASH 자막도 HLS처럼 받아 따로 저장한다 (전에는 text 세트를 버려 자막이 통째로 빠졌다)
       for (const adapt of period.children) {
         if (adapt.tagName !== "AdaptationSet") continue;
-        // mimeType이 AdaptationSet이 아니라 Representation에만 있는 MPD도 많아 둘 다 봄 (없으면 오디오가 동영상으로 오인될 수 있음)
-        const mime = (adapt.getAttribute("mimeType") || adapt.getAttribute("contentType") ||
-          [...adapt.children].find((c) => c.tagName === "Representation")?.getAttribute("mimeType") || "").toLowerCase();
+        // mimeType이 AdaptationSet이 아니라 Representation에만 있는 MPD도 많아 둘 다 봄 (없으면 오디오가 동영상으로 오인될 수 있음).
+        // mimeType이 application/mp4처럼 종류를 안 알려주고 contentType에만 audio/video가
+        // 적힌 MPD도 있어, 하나만 고르지 않고 전부 합쳐서 본다. 안 그러면 오디오가
+        // 종류 모름 폴백으로 동영상 자리를 차지해 진짜 동영상이 무시된다
+        const repEls0 = [...adapt.children].filter((c) => c.tagName === "Representation");
+        // Representation에만 적힌 속성은 첫 번째가 비어 있고 뒤쪽에만 있는 MPD도 있어,
+        // 첫 Representation만 보면 종류·언어를 놓친다. 값이 있는 첫 Representation을 본다
+        const repAttr = (name) => {
+          for (const r of repEls0) { const v = r.getAttribute(name); if (v) return v; }
+          return null;
+        };
+        let mime = [adapt.getAttribute("mimeType"), adapt.getAttribute("contentType"),
+          repAttr("mimeType")]
+          .filter(Boolean).join(" ").toLowerCase();
+        // contentType이 AdaptationSet이 아니라 Representation에만 있는 MPD도 있어,
+        // 종류를 아직 모를 때만 보탠다 (세트 쪽 표기가 명시적이면 그걸 우선한다)
+        if (!/audio|video|text|image/.test(mime))
+          mime += " " + (repAttr("contentType") || "").toLowerCase();
+        // mimeType이 application/mp4뿐이고 contentType도 없으면 종류를 모르는 세트로
+        // 취급돼, 오디오(mp4a)·자막(stpp) 세트가 동영상 자리를 차지하거나
+        // DRM 오디오가 본편 DRM으로 표시됐다. codecs로 종류를 보탠다
+        // (영상+오디오가 함께 든 muxed 세트는 영상 코덱을 먼저 봐 동영상으로 둔다)
+        if (!/audio|video|text|image/.test(mime)) {
+          const codecs = adapt.getAttribute("codecs") || repAttr("codecs") || "";
+          if (/(avc|hvc|hev|dvh|dva|vp0|vp8|vp9|av01|mp4v|theora|h264|h265|wmv3|vc-?1|divx|prores|mjpeg)/i.test(codecs)) mime += " video";
+          else if (/(mp4a|ac-3|ec-3|eac3|ac3|opus|vorbis|flac|alac|aac|dts|mlpa|truehd|samr|sawb|lpcm|ipcm)/i.test(codecs)) mime += " audio";
+          else if (/(stpp|wvtt|tx3g|subt|c608|c708)/i.test(codecs)) mime += " text";
+        }
+        // ContentProtection은 트랙별로 붙는다. 오디오·자막만 DRM인 MPD까지 통째로
+        // 실패하면 받을 수 있는 본편도 못 받는다. 보호된 트랙만 건너뛰고, 본편이
+        // 보호됐을 때만(다른 본편 후보가 없을 때) DRM으로 알린다.
+        // Representation 일부만 보호된 경우는 buildSegs가 그 것만 빼고 고르므로,
+        // 여기서는 AdaptationSet 자체의 보호나 전부 보호된 경우만 건너뛴다
+        const repEls = [...adapt.children].filter((c) => c.tagName === "Representation");
+        if ([...adapt.children].some((c) => c.tagName === "ContentProtection") ||
+            (repEls.length && repEls.every((r) => r.getElementsByTagName("ContentProtection").length))) {
+          if (/audio/.test(mime)) periodDrmAudio = true; // 받을 수 있는 오디오가 뒤이어 있으면 아래에서 세지 않는다
+          else if (isSubMime(mime)) periodDrmSub = true;
+          else if (!/image/.test(mime) && !periodVideoCands.length) drmVideo = true;
+          continue;
+        }
         const segs = buildSegs(adapt, baseOf(adapt, periodBase), period);
         if (!segs) continue;
-        if (/audio/.test(mime) && !audio) audio = segs;
-        else if (/video/.test(mime) && !video) video = segs;
-        // 자막·썸네일 AdaptationSet이 먼저 나오면 동영상 자리를 차지해 진짜 동영상이 무시된다.
-        // 종류를 모르는 경우만 기존대로 동영상으로 폴백
-        else if (!video && !/text|image|ttml|subrip/.test(mime)) video = segs;
+        if (/audio/.test(mime)) {
+          // Role이 description(화면해설)·commentary(코멘터리)·supplementary(보조)·
+          // enhanced-audio-intelligibility(대사 강조)·emergency·karaoke인 오디오는
+          // 본편 오디오가 아니다. 언어·대역폭만 보면 그런 트랙을 받을 수 있어
+          // HLS의 화면해설 회피와 같은 기준으로 부분 트랙으로 표시해 둔다
+          // (alternate는 다른 언어 본편일 수 있어 언어 선택에 맡기고 제외하지 않는다)
+          const partial = [...adapt.children].some((c) => c.tagName === "Role" &&
+            /^(description|commentary|supplementary|enhanced-audio-intelligibility|emergency|karaoke)$/i.test((c.getAttribute("value") || "").trim())) ||
+            accessPartial(adapt, /^(description|commentary|supplementary|enhanced-audio-intelligibility|emergency|karaoke)$/i) ||
+            labelPartial(adapt);
+          periodAudioCands.push({ segs, lang: adapt.getAttribute("lang") || repAttr("lang"), partial, main: mainRole(adapt) }); // lang을 Representation에만 적는 MPD도 있다
+        } else if (isSubMime(mime)) {
+          // 강제 자막(forced-subtitle)은 외국어 대사만 든 부분 자막이고, caption은
+          // 소리 설명까지 든 SDH라 HLS FORCED·SDH와 같은 기준으로 일반 자막이
+          // 있을 때 피하고, 없을 때만 폴백한다
+          const partial = [...adapt.children].some((c) => c.tagName === "Role" &&
+            (/forced/i.test(c.getAttribute("value") || "") ||
+             /^captions?$/i.test((c.getAttribute("value") || "").trim()))) ||
+            accessPartial(adapt, /forced|^captions?$/i) || labelPartial(adapt);
+          periodSubCands.push({ segs, lang: adapt.getAttribute("lang") || repAttr("lang"), partial, main: mainRole(adapt) });
+        } else if (!/image/.test(mime)) {
+          // 코덱·화질별로 AdaptationSet이 나뉜 MPD는 첫 세트만 쓰면 낮은 화질을 받는다.
+          // 영상 명시 세트를 종류 모름 폴백보다 먼저, 같은 종류끼리는 대역폭 큰 쪽을
+          // 고른다 (자막·썸네일 세트는 위 조건으로 제외 유지, 동률이면 먼저 나온 쪽).
+          // Role이 supplementary(수어·보조 화면)·sign·commentary·alternate(다른 각도)인
+          // 영상은 본편이 아니다. 대역폭만 보면 보조 화면을 본편 대신 받을 수 있어
+          // 오디오 화면해설 회피와 같은 기준으로 본편 안에서 먼저 고르고 없을 때만 폴백한다
+          const partial = [...adapt.children].some((c) => c.tagName === "Role" &&
+            /^(supplementary|sign|commentary|alternate)$/i.test((c.getAttribute("value") || "").trim())) ||
+            accessPartial(adapt, /^(supplementary|sign|commentary|alternate)$/i) || labelPartial(adapt);
+          periodVideoCands.push({ segs, kind: /video/.test(mime) ? 2 : 1, partial });
+        }
       }
-      if (video) break;
+      const fullVideo = periodVideoCands.filter((c) => !c.partial);
+      const periodVideo = (fullVideo.length ? fullVideo : periodVideoCands)
+        // 세트 안에서는 해상도 면적까지 보면서 세트끼리는 빼면, 대역폭이 같은
+        // 720p60 세트가 1080p30 세트를 이겨 최고 화질이 아니게 된다 (HLS 변형과 같은 순서)
+        .sort((a, b) => (b.kind - a.kind) || (b.segs.bw - a.segs.bw) || ((b.segs.area || 0) - (a.segs.area || 0)) || ((b.segs.fr || 0) - (a.segs.fr || 0)))[0]?.segs;
+      if (periodVideo) video = video ? video.concat(periodVideo) : periodVideo;
+      // 같은 언어 오디오 세트가 화질별로 나뉘면 대역폭 큰 쪽을 받는다 (언어 일치가 먼저).
+      // 화면해설·코멘터리만 있을 때만 그걸 쓰고, 본편 오디오가 있으면 그 안에서 고른다
+      const fullAudio = periodAudioCands.filter((c) => !c.partial);
+      const audioPool = fullAudio.length ? fullAudio : periodAudioCands;
+      const langPool = audioPool.filter((c) => langMatch(c.lang));
+      const periodAudio = (langPool.length ? langPool : audioPool)
+        .sort((a, b) => (langRank(a.lang) - langRank(b.lang)) || (langSubRank(a.lang) - langSubRank(b.lang)) || ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || (b.segs.bw - a.segs.bw) || ((b.segs.ch || 0) - (a.segs.ch || 0)) || ((b.segs.sr || 0) - (a.segs.sr || 0)))[0];
+      if (periodAudio) audio = audio ? audio.concat(periodAudio.segs) : periodAudio.segs;
+      // 이 Period 오디오만 DRM이라 빠졌으면 다른 Period 오디오가 있어도 조용히 빼지 않는다.
+      // 같은 Period에 받을 수 있는 오디오가 뒤이어 있으면 빠진 게 아니므로 세지 않는다
+      if (periodDrmAudio && !periodAudio) auxFailed++;
+      const fullSubs = periodSubCands.filter((c) => !c.partial);
+      const subPool = fullSubs.length ? fullSubs : periodSubCands;
+      const subLangPool = subPool.filter((c) => langMatch(c.lang));
+      const periodSub = (subLangPool.length ? subLangPool : subPool)
+        .sort((a, b) => (langRank(a.lang) - langRank(b.lang)) || (langSubRank(a.lang) - langSubRank(b.lang)) || ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || (b.segs.bw - a.segs.bw))[0];
+      if (periodSub) subs = subs ? subs.concat(periodSub.segs) : periodSub.segs;
+      if (periodDrmSub && !periodSub) auxFailed++; // DRM 자막만 빠진 것도 조용히 넘기지 않는다
     }
-    if (!video) fail("no");
-    return { segs: video, audio, subs: null };
+    if (!video) fail(drmVideo ? "DRM" : "no");
+    // 보호된 오디오를 건너뛰었으면 조용히 빼지 않고 완료 문구에 알린다 (HLS 보조 트랙과 같은 기준)
+    // type="dynamic"인 MPD도 라이브라 지금 나온 구간만 받는다 (HLS ENDLIST 없음과 같은 기준)
+    return { segs: video, audio, subs, auxFailed,
+      live: (xml.documentElement.getAttribute("type") || "").toLowerCase() === "dynamic" };
   }
 
   let savedBytes = 0;
@@ -1462,7 +2203,9 @@
     a.href = URL.createObjectURL(new File(parts, "video", { lastModified: Date.now() })); // 생성날짜를 다운로드 받은 날짜로
     // 글자 수가 아닌 바이트 기준: 한글 제목은 120자여도 255바이트 파일명 한도를 넘을 수 있다
     let name = ((location.hostname.replace(/^www\./, "") || "video") + "_" + // file:// 등 hostname 없는 페이지는 _제목으로 시작하지 않게
-      (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, "").trim() || "video")).slice(0, 120);
+      // 방향 제어 문자(U+202E 등)가 제목에 있으면 파일명 확장자가 거꾸로 보여
+      // 다른 파일로 오인할 수 있어 함께 지운다 (이모지 결합용 U+200D는 남긴다)
+      (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "").trim() || "video")).slice(0, 120);
     const enc = new TextEncoder();
     while (enc.encode(name + suffix + ext).length > 240) name = name.slice(0, -1);
     a.download = name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
@@ -1473,24 +2216,67 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
 
-  const fmtSize = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" : (n / 1048576).toFixed(1) + "MB"; // 크면 GB
+  const fmtSize = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" // 크면 GB, 1MB 미만은 0.0MB로 뭉개지지 않게 KB (속도와 같은 기준)
+    : n >= 1023488 ? (n / 1048576).toFixed(1) + "MB" : Math.round(n / 1024) + "KB";
   let etaSmooth = 0; // 남은 시간 보정: 속도 출렁임에 숫자가 뛰지 않게 천천히 따라간다
   const fmtEta = (sec) => {
+    // 멈췄다 1바이트만 온 구간은 속도가 극단적으로 작아 남은 시간이 수년·Infinity가 되고,
+    // 한 번 들어가면 보정값(etaSmooth)이 그 값에 붙잡혀 이후 정상 속도에서도 안 내려온다
+    if (!Number.isFinite(sec)) sec = sec > 0 ? 359995 : etaSmooth || 0;
+    sec = Math.min(sec, 359995); // 5초 단위 올림 후에도 99:59:55를 넘지 않게
     etaSmooth = !etaSmooth ? sec : etaSmooth * .6 + sec * .4;
     const shown = etaSmooth > 60 ? Math.ceil(etaSmooth / 5) * 5 : Math.ceil(etaSmooth); // 1분 넘으면 5초 단위
     return "남은 " + Math.floor(shown / 3600) + ":" + String(Math.floor(shown / 60) % 60).padStart(2, "0") + ":" + String(shown % 60).padStart(2, "0");
   };
-  const fmtSpeed = (mbps) => mbps < 1 ? Math.round(mbps * 1024) + "KB/s" : mbps.toFixed(1) + "MB/s"; // 느리면 KB/s가 변화가 잘 보인다
+  // 느리면 KB/s가 변화가 잘 보이고, 1GB/s를 넘으면 크기(fmtSize)와 같은 기준으로 GB/s.
+  // 경계에서 1024KB/s·1024.0MB/s로 표시되지 않게 올림 직전에서 단위를 올린다
+  const fmtSpeed = (mbps) => mbps < 1023.5 / 1024 ? Math.round(mbps * 1024) + "KB/s"
+    : mbps < 1023.95 ? mbps.toFixed(1) + "MB/s" : (mbps / 1024).toFixed(2) + "GB/s";
+  // 키 파일 끝에 줄바꿈이 붙어 17바이트로 오거나(echo로 만든 키 등) 16진수 32자·
+  // base64 텍스트로 오는 서버는 원본 키가 맞아도 importKey·복호화가 깨져 암호화
+  // 실패로 끝났다. 공백을 떼어 16바이트가 되거나 16진수 32자·base64(패딩 있는
+  // 24자 또는 패딩 없는 22자)일 때만 정규화하고, 그 외(원본 16·24·32바이트 등)는
+  // 그대로 둔다 — 원본 키의 첫·끝 바이트가 공백 값이어도 건드리지 않는다
+  const normKey = (k) => {
+    const b = new Uint8Array(k);
+    let s = 0, e = b.length;
+    const ws = (c) => c === 9 || c === 10 || c === 13 || c === 32;
+    while (s < e && ws(b[s])) s++;
+    while (e > s && ws(b[e - 1])) e--;
+    const t = b.slice(s, e);
+    if (t.length === 16) return t;
+    if (t.length === 32 && [...t].every((c) => /[0-9a-fA-F]/.test(String.fromCharCode(c)))) {
+      const out = new Uint8Array(16);
+      for (let i = 0; i < 16; i++) out[i] = parseInt(String.fromCharCode(t[i * 2], t[i * 2 + 1]), 16);
+      return out;
+    }
+    // base64 텍스트 키: 16바이트는 패딩 있는 24자(==로 끝남)나 패딩 없는 22자다.
+    // 패딩 없는 24자는 원본 24바이트 키일 수 있어 건드리지 않는다
+    const s64 = String.fromCharCode(...t);
+    if ((t.length === 24 && /^[A-Za-z0-9+/]{22}==$/.test(s64)) ||
+        (t.length === 22 && /^[A-Za-z0-9+/_-]{22}$/.test(s64))) {
+      try {
+        const bin = atob(s64.replace(/-/g, "+").replace(/_/g, "/") + (t.length === 22 ? "==" : ""));
+        if (bin.length === 16) return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      } catch {}
+    }
+    return b;
+  };
   async function downloadHls(segs, ctrl, suffix = "", cacheKey = "") {
     const tasks = [], keyCache = {};
     let lastMap = null;
     for (const seg of segs) {
-      const mapKey = seg.m + seg.mr;
+      // 구분자 없이 붙이면 init1의 2-30 구간과 init의 12-30 구간이 같은 키가 돼
+      // 바뀐 초기화 파일이 빠진 채 손상 파일이 저장된다
+      const mapKey = seg.m + "|" + (seg.mr ? seg.mr.join("-") : "");
       if (seg.m && mapKey !== lastMap) { tasks.push({ u: seg.m, r: seg.mr }); lastMap = mapKey; }
       tasks.push(seg);
     }
+    // 보관분은 세그먼트 주소·구간이 전부 같을 때만 이어받는다. 개수만 같고 목록이 바뀐
+    // 경우(라이브·토큰 갱신) 옛 조각이 섞이면 파일이 조용히 손상된다
+    const sig = tasks.map((t) => t.u + "|" + (t.r ? t.r.join("-") : "")).join("\n");
     const cached = cacheKey && resumeCache.get(cacheKey);
-    const parts = cached && cached.length === tasks.length ? cached : new Array(tasks.length);
+    const parts = cached && cached.sig === sig ? cached.parts : new Array(tasks.length);
     let next = 0, done = parts.filter(Boolean).length,
       doneBytes = parts.reduce((sum, part) => sum + (part ? part.size : 0), 0),
       bytes = doneBytes, shown = 0;
@@ -1498,14 +2284,19 @@
     let limit = 3, active = 0, lastErr = 0;
     const samples = [];
     const prog = () => {
-      if (panel._paused) return; // 일시정지 표시 고정 (재개하면 다음 진행에서 갱신)
+      // 한 워커가 실패해 전체가 끝난 뒤에도 복호화 중이던 다른 워커가 늦게 끝나
+      // prog를 부르면 실패·취소 문구를 진행 문구로 덮는다
+      if (panel._paused || ctrl.signal.aborted) return; // 일시정지 표시 고정 (재개하면 다음 진행에서 갱신)
       const now = performance.now();
       if (now - shown < 150 && done < tasks.length) return;
       shown = now;
+      // 일시정지·긴 멈춤 뒤 첫 표본을 멈춤 전 표본과 비교하면 속도가 멈춤 시간만큼
+      // 희석돼 남은 시간이 크게 튀고 보정값까지 오염된다. 간격이 크면 표본을 새로 시작한다
+      if (samples.length && now - samples[samples.length - 1][0] > 3000) samples.length = 0;
       samples.push([now, bytes]);
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
-      const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
+      const speed = now > tOld ? Math.max(0, (bytes - bOld) / 1048576 / ((now - tOld) / 1000)) : 0; // 재시도 롤백으로 받은 양이 줄면 음수 속도가 표시됐다
       const estTotal = done >= 1 ? (doneBytes / done) * tasks.length : 0; // 받은 양 기준 퍼센트 (조각 개수면 뚝뚝 뜀)
       const etaSec = estTotal && speed > 0 ? Math.ceil(Math.max(0, estTotal - bytes) / 1048576 / speed) : 0;
       const eta = etaSec
@@ -1518,7 +2309,9 @@
       );
     };
     const ramp = setInterval(() => {
-      if (performance.now() - lastErr > 8000 && limit < 8) { limit++; prog(); }
+      // 일시정지 중에는 오류가 없다고 동시 개수를 올리지 않는다. 오래 멈췄다 재개하면
+      // 적응형 시작값과 달리 곧바로 8개가 몰려 서버 제한에 걸릴 수 있다
+      if (!panel._paused && performance.now() - lastErr > 8000 && limit < 8) { limit++; prog(); }
     }, 4000);
     try {
       await Promise.all(Array.from({ length: 8 }, async () => { // 동시 상한 8과 맞춤
@@ -1552,10 +2345,11 @@
             try { buf = await crypto.subtle.decrypt(
               { name: "AES-CBC", iv },
               await (keyCache[seg.k] ||= fetchBuf(seg.k, ctrl).then((k) =>
-                crypto.subtle.importKey("raw", k, { name: "AES-CBC" }, false, ["decrypt"]))),
+                crypto.subtle.importKey("raw", normKey(k), { name: "AES-CBC" }, false, ["decrypt"]))),
               buf
-            ); } catch { fail("enc"); }
+            ); } catch { fail(ctrl.signal.aborted ? "stop" : "enc"); } // 키 받는 중 취소하면 stop이 enc로 바뀌어 취소 대신 암호화 실패로 표시됐다
           }
+          if (!buf.byteLength) fail("empty"); // 패딩만 든 세그먼트는 복호화 뒤 0바이트가 돼 빈 조각이 섞인 손상 파일이 완료로 저장됐다
           parts[idx] = new Blob([buf]);
           doneBytes += parts[idx].size;
           done++;
@@ -1563,19 +2357,29 @@
         }
       }));
     } catch (err) {
-      if (cacheKey) resumeCache.set(cacheKey, parts); // 실패해도 받은 만큼 보관
+      if (cacheKey) resumeCache.set(cacheKey, { sig, parts }); // 실패해도 받은 만큼 보관
       ctrl.abort();
       throw err;
     } finally {
       clearInterval(ramp);
     }
-    if (ctrl.signal.aborted) { if (cacheKey) resumeCache.set(cacheKey, parts); fail("stop"); }
+    if (ctrl.signal.aborted) { if (cacheKey) resumeCache.set(cacheKey, { sig, parts }); fail("stop"); }
     if (cacheKey) resumeCache.delete(cacheKey);
     const first = segs[0];
-    // 오디오(aac·mp3·m4a)·자막(webvtt 포함) 세그먼트를 .ts로 저장하면 플레이어가 못 여는 파일이 된다
-    const extM = first.u.split(/[?#]/)[0].match(/\.(webvtt|vtt|aac|mp3|m4a)$/i); // 쿼리 값의 .aac 등을 확장자로 오인하지 않게 경로만 봄
-    const ext = extM ? "." + (extM[1].toLowerCase() === "webvtt" ? "vtt" : extM[1].toLowerCase())
+    // 오디오(aac·mp3·m4a)·자막(webvtt 포함) 세그먼트를 .ts로 저장하면 플레이어가 못 여는 파일이 된다.
+    // mp4a·cmfa(CMAF 오디오)는 m4a로, cmfv(CMAF 영상)는 mp4로 바꿔 저장한다
+    // srt·ass·smi 자막, wav·mka 오디오, webm·avi·flv·3gp 등 영상 세그먼트를
+    // .ts/.mp4로 저장하면 플레이어가 못 연다. 쿼리 값의 .aac 등을 확장자로
+    // 오인하지 않게 경로만 보고, 세그먼트에 확장자가 없으면 초기화 파일
+    // (init.m4a·init.ttml 등) 확장자를 같은 기준으로 따른다
+    const extRe = /\.(webvtt|vtt|srt|ass|ssa|ttml|dfxp|stl|xml|smi|sami|sbv|aac|mp3|mp2|m4a|m4b|mp4a|cmfa|cmfv|ac3|eac3|opus|ogg|oga|flac|wav|aiff|aif|mka|wma|webm|mkv|mov|m4v|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)$/i;
+    const extM = first.u.split(/[?#]/)[0].match(extRe)
+      || (first.m ? first.m.split(/[?#]/)[0].match(extRe) : null);
+    const extMap = { webvtt: "vtt", mp4a: "m4a", cmfa: "m4a", cmfv: "mp4", sami: "smi", aif: "aiff" };
+    let ext = extM ? "." + (extMap[extM[1].toLowerCase()] || extM[1].toLowerCase())
       : "." + (first.m || /\.(m4s|mp4)$/i.test(first.u.split(/[?#]/)[0]) ? "mp4" : "ts"); // 쿼리 값의 .mp4를 확장자로 오인하면 ts가 mp4로 저장됨
+    if (ext === ".xml") ext = /_sub$/.test(suffix) ? ".ttml" : ".ts"; // TTML 자막 세그먼트는 .xml로 오기도 한다 (자막이 아니면 기존대로 ts)
+    if (ext === ".mp4" && /_a$/.test(suffix)) ext = ".m4a"; // fMP4 오디오 트랙(_a)은 영상 파일로 보이지 않게
     saveBlob(parts, ext, suffix);
   }
 
@@ -1584,19 +2388,45 @@
     const samples = [];
     const buf = await fetchBuf(candItem.u, ctrl, null, (d, t) => {
       bytes += d; if (t) total = t;
+      // HLS prog와 같은 기준: 일시정지·취소 뒤 늦게 온 바이트가 그 문구를 진행 문구로 덮지 않게
+      // (FILE은 일시정지해도 받던 파일은 계속 오므로 표시만 고정한다)
+      if (panel._paused || ctrl.signal.aborted) return;
       const now = performance.now();
       if (now - shown < 150) return;
       shown = now;
+      if (samples.length && now - samples[samples.length - 1][0] > 3000) samples.length = 0; // HLS prog와 같은 기준: 일시정지·멈춤 뒤 속도·남은 시간 오염 방지
       samples.push([now, bytes]);
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
-      const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
+      const speed = now > tOld ? Math.max(0, (bytes - bOld) / 1048576 / ((now - tOld) / 1000)) : 0; // 재시도 롤백으로 받은 양이 줄면 음수 속도가 표시됐다
       const eta = total && speed > 0 ? " · " + fmtEta(Math.ceil(Math.max(0, total - bytes) / 1048576 / speed)) : "";
       setStatus(`${fmtSize(bytes)}${total ? " / " + fmtSize(total) : ""} · ${fmtSpeed(speed)}${eta}`, total ? bytes / total : null);
     });
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
-    if (/^(<!doctype|<html|<\?xml|[{[])/.test(head)) fail("html"); // HTML·XML·JSON 오류 본문을 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
-    saveBlob([buf], "." + fileExt(candItem.u), suffix);
+    if (/^(<[!?a-z]|[{[]|#extm3u)/.test(head)) fail("html"); // <Error> XML·주석으로 시작하는 HTML·플레이리스트 텍스트를 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
+    let ext = fileExt(candItem.u);
+    if (ext === "mp4") {
+      // 확장자가 없거나 .mp4로 뭉뚱그려진 파일은 실제 컨테이너 표식을 본다.
+      // WebM·Ogg 등을 .mp4로 저장하면 플레이어가 못 여는 파일이 된다
+      const b = new Uint8Array(buf.slice(0, 564)); // TS 동기 바이트(188 간격)까지 보려면 64바이트로는 모자란다
+      const tag = (o, n) => String.fromCharCode(...b.slice(o, o + n));
+      if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3)
+        ext = tag(0, 64).includes("matroska") ? "mkv" : "webm"; // EBML DocType로 WebM·MKV 구분
+      else if (tag(0, 4) === "OggS") ext = "ogv";
+      else if (tag(0, 4) === "RIFF" && tag(8, 4) === "AVI ") ext = "avi";
+      else if (tag(0, 3) === "FLV") ext = "flv";
+      else if (b[0] === 0x30 && b[1] === 0x26 && b[2] === 0xb2 && b[3] === 0x75) ext = "asf";
+      else if (!b[0] && !b[1] && b[2] === 1 && b[3] === 0xba) ext = "mpg";
+      else if (tag(4, 4) === "ftyp" && tag(8, 2) === "qt") ext = "mov";
+      else if (tag(4, 4) === "ftyp" && /^M4[VP]/.test(tag(8, 3))) ext = "m4v";
+      else if (tag(4, 4) === "ftyp" && /^M4[AB]/.test(tag(8, 3))) ext = "m4a"; // 오디오 브랜드를 .mp4로 저장하면 영상 파일로 보인다
+      else if (tag(4, 4) === "ftyp" && /^3g/.test(tag(8, 3))) ext = tag(8, 3) === "3g2" ? "3g2" : "3gp";
+      // 확장자 없이 .ts 본문을 주는 주소는 동기 바이트(0x47, 188 간격)로 알아본다.
+      // M2TS는 앞에 4바이트 타임코드가 붙어 동기 위치가 4·196·388이다
+      else if (b[0] === 0x47 && b[188] === 0x47 && b[376] === 0x47) ext = "ts";
+      else if (b[4] === 0x47 && b[196] === 0x47 && b[388] === 0x47) ext = "m2ts";
+    }
+    saveBlob([buf], "." + ext, suffix);
   }
 
   primaryBtn.onclick = async (e) => {
@@ -1608,10 +2438,11 @@
         const row = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
         const mk = (label, val) => {
           const btn = el("button", `flex:1;min-height:40px;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, label);
-          btn.onclick = () => { row.remove(); resolve(val); };
+          btn.onclick = () => { choiceRow = null; row.remove(); resolve(val); };
           return btn;
         };
         row.append(mk("안 받은 것만", "new"), mk("전체 다운로드", "all"), mk("취소", "cancel"));
+        choiceRow = row;
         card.insertBefore(row, actions);
       });
       panel._choosing = false;
@@ -1653,11 +2484,16 @@
     barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
-    let wakeLock = null;
-    navigator.wakeLock?.request("screen").then((w) => { if (panel._r) wakeLock = w; else w.release().catch(() => {}); }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
-    const onVis = async () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
-      if (doc.visibilityState === "visible" && panel._r)
-        navigator.wakeLock?.request("screen").then((w) => { if (panel._r) wakeLock = w; else w.release().catch(() => {}); }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
+    let wakeLock = null, wakeStopped = false;
+    // 재요청 때 이전 센티넬을 놓지 않으면 참조만 덮여 다운로드가 끝나도 화면이 계속 켜져 있고,
+    // 정리 뒤 늦게 도착한 요청은 panel._r만 보면 다음 다운로드 중에 붙어 같은 일이 생긴다
+    const reqWake = () => navigator.wakeLock?.request("screen").then((w) => {
+      if (!wakeStopped && panel._r) { wakeLock?.release().catch(() => {}); wakeLock = w; }
+      else w.release().catch(() => {});
+    }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
+    reqWake();
+    const onVis = () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
+      if (doc.visibilityState === "visible" && panel._r) reqWake();
     };
     doc.addEventListener("visibilitychange", onVis);
 
@@ -1698,7 +2534,8 @@
     panel._cleanup = () => {
       doc.removeEventListener("visibilitychange", onVis);
       removeEventListener("beforeunload", guard);
-      wakeLock?.release().catch(() => {});
+      wakeStopped = true; // 정리 뒤 늦게 도착한 WakeLock 요청이 다음 다운로드에 붙지 않게
+      wakeLock?.release().catch(() => {}); wakeLock = null;
       mediaOn = false;
       const token = (panel._mediaToken = (panel._mediaToken || 0) + 1);
       const stopMedia = () => {
@@ -1717,33 +2554,66 @@
       const items = [];
       if (!vidQueue.length && !selectedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
       const results = [];
+      let auxFailed = 0, livePartial = false;
+      // 본편을 이미 저장한 뒤 오디오·자막만 실패하면 항목 전체가 실패로 표시되고
+      // "받음" 기록도 안 남아 본편까지 다시 받게 된다. 보조 트랙 실패는 따로 세어
+      // 완료 문구에 알리고, 사용자 취소(부모 abort)일 때만 그대로 던진다
+      const downloadAux = async (segs, suffix, cacheKey) => {
+        if (!segs) return;
+        // 트랙마다 자식 컨트롤러를 따로 쓴다. downloadHls가 실패 시 자기 컨트롤러를
+        // abort하므로, 공유하면 오디오 실패가 뒤의 자막까지 stop으로 막는다
+        const auxCtrl = new AbortController();
+        const stopAux = () => auxCtrl.abort();
+        if (controller.signal.aborted) auxCtrl.abort();
+        else controller.signal.addEventListener("abort", stopAux, { once: true });
+        try { await downloadHls(segs, auxCtrl, suffix, cacheKey); }
+        catch (err) { if (controller.signal.aborted) throw err; auxFailed++; }
+        finally { controller.signal.removeEventListener("abort", stopAux); }
+      };
       for (let n = 0; vidQueue.length; n++) { // 1개씩 순서대로, 다운로드 중 +로 추가하면 뒤에 이어 받음
         const item = list[vidQueue.shift()];
         items.push(item);
         vidLabel = vidQueued.size > 1 ? `영상 ${n + 1}/${vidQueued.size}` : "";
         etaSmooth = 0; // 새 영상마다 보정 초기화
         const tag = vidQueued.size > 1 ? "_" + (n + 1) : "";
+        // 항목마다 자식 컨트롤러를 쓴다. downloadHls는 실패 시 형제 워커를 멈추려고
+        // 자기 컨트롤러를 abort하는데, 공유 컨트롤러를 쓰면 그 abort가 다음 항목과
+        // 뒤에 queued된 이미지까지 전부 "stop"으로 막아 중간 실패를 넘기지 못한다.
+        // 사용자 취소(부모 abort)는 자식에게 그대로 전파된다
+        const itemCtrl = new AbortController();
+        const stopItem = () => itemCtrl.abort();
+        if (controller.signal.aborted) itemCtrl.abort();
+        else controller.signal.addEventListener("abort", stopItem, { once: true });
         try {
           if (item.type === "HLS" || item.type === "DASH") {
-            const { segs, audio, subs } = item.type === "HLS"
-              ? await parsePlaylist(item.u, controller)
-              : await parseDash(item.u, controller);
-            await downloadHls(segs, controller, tag, item.u + tag);
-            if (audio) await downloadHls(audio, controller, tag + "_a", item.u + tag + "_a");
-            if (subs) await downloadHls(subs, controller, tag + "_sub", item.u + tag + "_sub");
+            const { segs, audio, subs, auxFailed: auxParseFailed = 0, live } = item.type === "HLS"
+              ? await parsePlaylist(item.u, itemCtrl)
+              : await parseDash(item.u, itemCtrl);
+            auxFailed += auxParseFailed; // 목록 단계에서 빠진 오디오·자막도 완료 문구에 반영
+            if (live) livePartial = true; // 라이브면 지금까지 나온 부분만 저장됨을 완료 문구에 알린다
+            // 이어받기 키에 파일명 태그(_1 등)를 넣으면 선택 개수가 달라질 때 키가 바뀌어
+            // 보관해둔 세그먼트를 못 찾는다. 후보 주소는 목록 안에서 유일하니 주소만으로 충분
+            await downloadHls(segs, itemCtrl, tag, item.u);
+            await downloadAux(audio, tag + "_a", item.u + "_a");
+            await downloadAux(subs, tag + "_sub", item.u + "_sub");
           } else {
-            await downloadFile(item, controller, tag);
+            await downloadFile(item, itemCtrl, tag);
           }
           results.push({ status: "fulfilled" });
         } catch (err) {
           results.push({ status: "rejected", reason: err });
-          if (err && err.message === "stop") break;
+          if (err && err.message === "stop" && controller.signal.aborted) break; // 사용자 취소일 때만 전체 중단
+        } finally {
+          controller.signal.removeEventListener("abort", stopItem);
         }
       }
       vidLabel = "";
+      let imgFailed = 0, imgOpened = 0, imgCancelled = false;
       if (queuedImgs.size && !controller.signal.aborted) { // 영상 끝나면 추가한 이미지 이어서 저장
         setStatus(`이미지 ${queuedImgs.size}개 저장 중…`, null, true);
-        await saveImgs([...queuedImgs]);
+        const r = await saveImgs([...queuedImgs]);
+        imgFailed = r.failed; imgOpened = r.opened;
+        imgCancelled = controller.signal.aborted;
       }
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
@@ -1759,13 +2629,24 @@
         });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
-      setStatus("완료", 1, true);
+      // 이미지 저장 중 취소하면 남은 이미지가 안 저장됐는데도 "완료"로 덮였다.
+      // 받음 기록을 남긴 뒤 취소로 던져, 저장된 게 있을 때만 완료로 표시하는 기존 규칙을 따른다
+      if (imgCancelled) throw new Error("stop");
+      // 이미지가 전부 실패·새 탭으로 넘어갔는데도 영상만 보고 "완료"로 표시하지 않게
+      // (이미지만 저장하는 흐름은 이미 개수를 나눠 표시한다)
+      const notes = [livePartial && "라이브면 지금까지 나온 부분만 저장됨",
+        auxFailed && "오디오/자막 일부 실패",
+        imgOpened && `이미지 ${imgOpened}개는 새 탭에서 직접 저장`,
+        imgFailed && `이미지 ${imgFailed}개 실패`].filter(Boolean);
+      setStatus(notes.length ? "완료 · " + notes.join(" · ") : "완료", imgFailed ? null : 1, true);
       collapse(); // 완료 후엔 다운로드 전처럼 축소 패널로
     } catch (err) {
       expand();
       const ERRMSG = {
         "404": "서버에서 파일을 못 찾았어요 (404). 영상을 재생한 뒤 다시 눌러보세요",
+        "401": "로그인이 필요해요 (401). 로그인한 뒤 다시 눌러보세요",
         "403": "서버가 접근을 거부했어요 (403). 재생 중인지 확인해 주세요",
+        "410": "파일이 사라졌어요 (410). 영상을 재생한 뒤 다시 눌러보세요",
         "429": "서버가 요청을 제한하고 있어요 (429). 잠시 뒤 다시 시도해 주세요",
         "500": "서버 오류예요 (500)", "502": "서버 오류예요 (502)",
         "503": "서버가 바빠요 (503). 잠시 뒤 다시 시도해 주세요",
@@ -1784,7 +2665,10 @@
       const safeMsg = msg.replace(/https?:\/\/\S+/gi, "[주소]").slice(0, 120); // 원문에 서명 URL·긴 내용이 있어도 패널에 그대로 노출하지 않음
       setStatus(msg === "stop" && savedBytes ? "완료" : msg === "stop" ? "취소했어요"
         : "실패: " + (ERRMSG[msg]
-          || (/^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
+          // 큰 파일을 한 번에 메모리에 담다 나는 RangeError는 원문(Invalid typed
+          // array length 등)만으로는 원인을 알 수 없어 사람 말로 바꾼다
+          || (err && err.name === "RangeError" ? "파일이 너무 커서 브라우저 메모리에 담지 못했어요"
+          : /^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
     } finally {
       panel._cleanup?.();
@@ -1795,7 +2679,7 @@
       controller = null;
       primaryBtn.disabled = !selected.size && !selectedImgs.size; // 이미지만 선택한 경우도 다시 누를 수 있게
       primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
-      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
+      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개)` :
         !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
       // 숨겨지는 버튼에 포커스가 있으면 닫기 버튼으로 옮겨 포커스를 잃지 않게 (숨긴 뒤엔 activeElement가 초기화됨)
       const focusLost = miniFocused || root.activeElement === pauseBtn || root.activeElement === cancelBtn;
