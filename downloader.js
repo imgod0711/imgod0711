@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.70-dev";
+  const VER = "1.2.71-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -358,7 +358,7 @@
     primaryBtn.style.opacity = selected.size ? "1" : ".45";
   };
   const selRow = el("button",
-    `margin-top:10px;min-height:32px;width:100%;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
+    `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
     "전체 선택");
   selRow.onclick = () => {
     if (selected.size >= list.length) selected.clear();
@@ -366,7 +366,7 @@
     refreshSelection();
   };
   const okOnlyBtn = el("button",
-    `margin-top:8px;min-height:32px;width:100%;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
+    `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
     "가능한 것만 선택");
   okOnlyBtn.onclick = async () => {
     const oks = await Promise.all(list.map((c) => probeCand(c)));
@@ -374,7 +374,9 @@
     oks.forEach((ok, i) => { if (ok) selected.add(i); });
     refreshSelection();
   };
-  if (list.length > 1) { card.insertBefore(selRow, listEl); card.insertBefore(okOnlyBtn, listEl); }
+  const selBtnRow = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
+  selBtnRow.append(selRow, okOnlyBtn);
+  if (list.length > 1) card.insertBefore(selBtnRow, listEl);
   const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
     try {
       const r = await fetch(c.u, { method: "HEAD" });
@@ -645,21 +647,6 @@
       imgRows.push({ b, check, u });
       listEl.append(b);
     });
-    if (videoEl && videoEl.videoWidth) {
-      const b = el("button", `display:block;width:100%;box-sizing:border-box;padding:12px;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;font-weight:600;text-align:center;color:${C.accent};background:${C.row}`, "현재 화면 저장");
-      b.onclick = () => {
-        try {
-          const cv = doc.createElement("canvas");
-          cv.width = videoEl.videoWidth; cv.height = videoEl.videoHeight;
-          cv.getContext("2d").drawImage(videoEl, 0, 0);
-          cv.toBlob((blob) => {
-            if (blob) { saveBlob([blob], ".png", "_frame"); setStatus("완료 · 현재 화면 저장", 1, true); }
-            else setStatus("실패 · 화면을 저장할 수 없어요", null, true);
-          }, "image/png");
-        } catch { setStatus("실패 · 화면을 저장할 수 없어요 (교차 출처 영상)", null, true); }
-      };
-      listEl.append(b);
-    }
     if (!urls.size && !videoEl) setStatus("이미지를 찾지 못했어요", null, true);
   };
   actions.append(primaryBtn, subRow);
@@ -743,7 +730,7 @@
   const expand = () => {
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
-    const old = [head, selRow, okOnlyBtn, listEl, progEl, imgBtn, actions];
+    const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
     const from = panel.offsetHeight;
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
     progEl.hidden = false; progEl.style.opacity = "1";
@@ -779,7 +766,7 @@
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
-    const old = [head, selRow, okOnlyBtn, listEl, progEl, imgBtn, actions];
+    const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
