@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.14-dev";
+  const VER = "2.2.18-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -322,8 +322,6 @@
     head.addEventListener("pointerup", up);
     head.addEventListener("pointercancel", up);
   });
-  const grabber = el("div", `width:36px;height:5px;border-radius:3px;background:${C.sub};opacity:.45;margin:0 auto 12px;transform:translateX(22px);box-sizing:border-box`); // 드래그 손잡이 (head 오른쪽 패딩 44px만큼 보정해 중앙 정렬)
-  head.append(grabber);
   const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
   const ttl = el("div",
     "font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all;box-sizing:border-box",
@@ -833,52 +831,11 @@
   card.append(imgBtn, actions);
 
   if (!list.length) {
-    // 후보 주소가 없는 영상(blob/MSE, 실시간 스트림 등)은 재생 화면을 녹화해 저장
-    const canRecord = videoEl && videoEl.captureStream && typeof MediaRecorder !== "undefined";
     listEl.append(el("div", `font-size:15px;color:${C.sub};padding:12px 2px;box-sizing:border-box`,
-      canRecord ? "직접 받을 주소를 찾지 못했어요. 재생하면서 녹화할 수 있어요 (실시간으로 걸립니다)."
-        : "재생을 시작한 뒤 다시 눌러보세요."));
-    if (canRecord) {
-      primaryBtn.textContent = "재생 녹화 시작";
-      let rec = null;
-      primaryBtn.onclick = () => {
-        if (rec && rec.state === "recording") { rec.stop(); return; }
-        try {
-          const chunks = [];
-          const r = new MediaRecorder(videoEl.captureStream());
-          rec = r;
-          let recErr = false;
-          r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-          // 오류 뒤에도 onstop이 와서 부분 파일을 완료로 저장할 수 있다. 오류를 표시해두고
-          // onstop에서 실패로 끝내며, 버튼 문구도 시작 상태로 되돌린다
-          r.onerror = () => { recErr = true; };
-          const onEnded = () => { if (r.state === "recording") r.stop(); }; // 영상이 끝나면 멈춘 화면을 계속 녹화하지 않고 바로 저장
-          r.onstop = () => {
-            videoEl.removeEventListener("ended", onEnded);
-            if (rec === r) rec = null;
-            primaryBtn.textContent = "재생 녹화 시작";
-            if (recErr) { setStatus("실패 · 녹화 중 오류가 났어요 (DRM 영상일 수 있어요)", null, true); return; }
-            const total = chunks.reduce((a, c) => a + c.size, 0);
-            // Safari MediaRecorder는 webm이 아니라 mp4로 녹화한다. 실제 컨테이너와
-            // 확장자가 어긋나면 플레이어가 못 여는 파일이 되므로 mimeType을 따른다
-            if (total) { saveBlob(chunks, /mp4/i.test(r.mimeType || "") ? ".mp4" : ".webm"); setStatus(`완료 · ${(total / 1048576).toFixed(1)}MB`, 1, true); }
-            else setStatus("실패 · 녹화된 내용이 없어요 (DRM 영상일 수 있어요)", null, true);
-          };
-          videoEl.play().catch(() => {});
-          r.start(1000);
-          videoEl.addEventListener("ended", onEnded);
-          primaryBtn.textContent = "녹화 중지하고 저장";
-          setStatus("녹화 중… 끝나면 중지를 누르세요", null, true);
-        } catch {
-          setStatus("실패 · 이 영상은 녹화할 수 없어요 (DRM 영상일 수 있어요)", null, true);
-        }
-      };
-    } else {
-      primaryBtn.disabled = true;
-      primaryBtn.style.opacity = ".45";
-    }
+      "재생을 시작한 뒤 다시 눌러보세요."));
+    primaryBtn.disabled = true;
+    primaryBtn.style.opacity = ".45";
   }
-
   // 다운로드 중엔 잠시 뒤 작은 알약으로 접혀 영상을 가리지 않는다. 누르면 다시 펼침.
   const mini = el("button",
     `display:none;width:100%;border:0;cursor:pointer;background:transparent;color:${C.text};font:inherit;text-align:left;font-variant-numeric:tabular-nums;box-sizing:border-box;padding:0`);
@@ -888,8 +845,8 @@
   const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;display:grid;grid-template-columns:1fr auto 1fr;column-gap:6px;row-gap:1px;box-sizing:border-box`); // 정보 2열
   const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;text-align:right;line-height:1.05;white-space:pre-line;box-sizing:border-box`, "두 번 눌러\n패널 열기");
   miniRow.append(miniPct, miniDetail, miniHint);
-  const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
-  const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:2px;box-sizing:border-box`);
+  const miniTrack = el("span", `display:block;height:6px;border-radius:3px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
+  const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:3px;box-sizing:border-box`);
   miniTrack.append(miniBar);
   const miniThumbs = el("span", "display:flex;gap:6px;margin-top:8px;overflow:hidden;box-sizing:border-box");
   mini.append(miniRow, miniTrack, miniThumbs);
@@ -1802,7 +1759,7 @@
         });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
-      setStatus("완료 · " + fmtSize(savedBytes), 1, true);
+      setStatus("완료", 1, true);
       collapse(); // 완료 후엔 다운로드 전처럼 축소 패널로
     } catch (err) {
       expand();
@@ -1825,7 +1782,7 @@
       };
       const msg = (err && err.message) || "";
       const safeMsg = msg.replace(/https?:\/\/\S+/gi, "[주소]").slice(0, 120); // 원문에 서명 URL·긴 내용이 있어도 패널에 그대로 노출하지 않음
-      setStatus(msg === "stop" && savedBytes ? "완료 · " + fmtSize(savedBytes) : msg === "stop" ? "취소했어요"
+      setStatus(msg === "stop" && savedBytes ? "완료" : msg === "stop" ? "취소했어요"
         : "실패: " + (ERRMSG[msg]
           || (/^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
