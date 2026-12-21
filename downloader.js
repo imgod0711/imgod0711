@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.81-dev";
+  const VER = "1.2.82-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -14,7 +14,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)").matches;
   const bgAlpha = reducedTransparency ? ".97" : ".62"; // 리퀴드 글래스: 뒤가 비치되 텍스트는 읽히게 // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
-  const panelBlur = reducedTransparency ? "none" : "blur(36px) saturate(2.1) brightness(1.08) contrast(1.02)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
+  const panelBlur = reducedTransparency ? "none" : "blur(20px) saturate(2.1) brightness(1.08) contrast(1.02)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
   const moreContrast = matchMedia("(prefers-contrast: more)").matches; // 대비 강화 설정이면 보조 텍스트·테두리를 진하게
   const forcedColors = matchMedia("(forced-colors: active)").matches; // Windows 고대비에선 그림자·배경이 강제 팔레트로 대체됨
   // 가로 모드 노치: 좌우 safe-area만큼 너비를 줄이고 중심을 그 차이만큼 옮겨 양쪽 여백이 같아지게 (env 미지원 브라우저는 기존 선언 유지)
@@ -605,7 +605,7 @@
         };
       }
     };
-    if (imgUrls.length > 1) { imgAllBtn.style.flex = "1"; selBtnRow.append(imgAllBtn); if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl); } // 전체 선택 옆에 추가
+    if (imgUrls.length > 1) { imgAllBtn.style.flex = "1"; selBtnRow.append(imgAllBtn); imgAllBtn.animate([{opacity:0,transform:"translateX(12px)"},{opacity:1,transform:"none"}],{duration:240,easing:"ease-out"}); if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl); } // 전체 선택 옆에 추가
     imgUrls.forEach((u, i) => {
       const b = el("div", rowCss(false));
       const check = el("span",
@@ -720,7 +720,7 @@
     fadeOut.forEach((e) => e.animate([{ opacity: 1, transform: "translateY(0)" }, { opacity: 0, transform: `translateY(${-6 * dir}px)` }], { duration: 200, easing: "ease-out", fill: "forwards" }));
     fadeIn.forEach((e) => e.animate([{ opacity: 0, transform: `translateY(${6 * dir}px)` }, { opacity: 1, transform: "translateY(0)" }], { duration: 260, delay: 90, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" }));
     const a = panel.animate([{ height: from + "px" }, { height: to + "px" }],
-      { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" }); // iOS 스프링에 가까운 감속 곡선
+      { duration: 280, easing: "cubic-bezier(.22,1,.36,1)" }); // iOS 스프링에 가까운 감속 곡선
     const finish = () => {
       panel.style.height = ""; panel.style.overflow = ""; card.style.height = "";
       [...fadeOut, ...fadeIn].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel())); // fill:forwards 잔류 제거
@@ -759,7 +759,7 @@
       e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: 80, easing: "ease-out", fill: "backwards" }));
     const a = card.animate(
       [{ transform: `scaleY(${from / to})` }, { transform: "scaleY(1)" }],
-      { duration: 380, easing: "cubic-bezier(.22,1,.36,1)" }); // 축소와 같은 스프링 곡선, transform이라 프레임이 안 밀림
+      { duration: 280, easing: "cubic-bezier(.22,1,.36,1)" }); // 축소와 같은 스프링 곡선, transform이라 프레임이 안 밀림
     const finish = () => {
       [...old, mini].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel()));
       done();
