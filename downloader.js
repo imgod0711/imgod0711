@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.21-dev";
+  const VER = "1.2.22-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -335,7 +335,6 @@
   const thumbSrc = // 모든 행이 같은 썸네일이라 행마다 다시 찾지 않는다
     (videoEl && videoEl.poster) ||
     (doc.querySelector('meta[property="og:image"]') || {}).content || "";
-  let multiMode = true;
   const refreshSelection = () => {
     rows.forEach((r, i) => {
       const on = selected.has(i);
@@ -347,21 +346,14 @@
     primaryBtn.disabled = !selected.size;
     primaryBtn.style.opacity = selected.size ? "1" : ".45";
   };
-  const multiBtn = el("button",
-    `margin-top:10px;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
-    "다중 선택 켜짐");
-  multiBtn.setAttribute("aria-pressed", "true");
-  multiBtn.onclick = () => {
-    multiMode = !multiMode;
-    multiBtn.textContent = multiMode ? "다중 선택 켜짐" : "하나만 선택";
-    multiBtn.setAttribute("aria-pressed", multiMode ? "true" : "false");
-    if (!multiMode && selected.size > 1) { // 하나만 모드로 바꾸면 첫 선택만 남김
-      const first = Math.min(...selected);
-      selected.clear(); selected.add(first);
-      refreshSelection();
-    }
-  };
-  if (list.length > 1) card.insertBefore(multiBtn, listEl);
+  const selRow = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
+  const selBtnCss = `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`;
+  const selAllBtn = el("button", selBtnCss, "전체 선택");
+  const selNoneBtn = el("button", selBtnCss, "전체 해제");
+  selAllBtn.onclick = () => { list.forEach((_, i) => selected.add(i)); refreshSelection(); };
+  selNoneBtn.onclick = () => { selected.clear(); refreshSelection(); };
+  selRow.append(selAllBtn, selNoneBtn);
+  if (list.length > 1) card.insertBefore(selRow, listEl);
   const rows = list.map((c, idx) => {
     const b = el("button", rowCss(idx === 0));
     b.setAttribute("role", "checkbox");
@@ -398,11 +390,7 @@
       b.append(check, meta);
     }
     b.onclick = () => {
-      if (multiMode) {
-        if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
-      } else {
-        selected.clear(); selected.add(idx); // 하나만 선택 모드
-      }
+      if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
       refreshSelection();
     };
     listEl.append(b);
@@ -619,7 +607,7 @@
   const expand = () => {
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
-    const old = [head, multiBtn, listEl, progEl, imgBtn, actions];
+    const old = [head, selRow, listEl, progEl, imgBtn, actions];
     const from = panel.offsetHeight;
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
     progEl.hidden = false; progEl.style.opacity = "1";
@@ -655,7 +643,7 @@
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
-    const old = [head, multiBtn, listEl, progEl, imgBtn, actions];
+    const old = [head, selRow, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
