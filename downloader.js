@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.83-dev";
+  const VER = "1.2.84-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1325,6 +1325,7 @@
     };
     try {
       const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
+      if (!items.length && !selectedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
       const results = [];
       for (let n = 0; n < items.length; n++) { // 1개씩 순서대로 (하나 실패해도 나머지는 계속)
         const item = items[n];
