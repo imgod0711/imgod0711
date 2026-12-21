@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.52-dev";
+  const VER = "1.2.53-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -329,7 +329,7 @@
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length ? [0] : []);
   const rowCss = (on) =>
-    "display:flex;align-items:center;gap:10px;text-align:left;min-height:44px;flex:none;padding:4px 8px;border-radius:12px;font-size:15px;line-height:1.35;" +
+    "display:flex;align-items:center;gap:10px;text-align:left;min-height:64px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -412,7 +412,7 @@
     );
     if (thumbSrc) {
       const thumb = el("img",
-        "width:56px;height:32px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        "width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.decoding = "async";
       let thumbTry = 0;
@@ -420,7 +420,7 @@
         thumbTry++;
         if (thumbTry < thumbSrcs.length) { thumb.src = thumbSrcs[thumbTry]; return; }
         const ph = el("span",
-          `width:56px;height:32px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
+          `width:96px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
           "▶\uFE0E");
         thumb.replaceWith(ph);
       };
@@ -443,7 +443,7 @@
       b.append(check, thumb, meta);
     } else {
       const ph = el("span",
-        `width:56px;height:32px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
+        `width:96px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
         "▶\uFE0E");
       b.append(check, ph, meta);
     }
@@ -585,7 +585,7 @@
         `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box`,
         "✓\uFE0E");
       const thumb = el("img",
-        "width:56px;height:32px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        "width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
       thumb.onerror = () => b.remove(); // 진짜 이미지가 아니면 목록에서 제외
@@ -1258,6 +1258,8 @@
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
+    const already = [...selected].filter((i) => doneHist.has(histKey(list[i].u)));
+    if (already.length && !confirm(`이미 받은 파일이 ${already.length}개 있어요. 다시 받을까요?`)) return;
     zipEntries = null; // ZIP 없이 1개씩 순서대로 저장
     selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
     miniThumbs.replaceChildren();
