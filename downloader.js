@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.19-dev";
+  const VER = "1.2.20-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -115,7 +115,7 @@
   };
   collect();
   if (!cand.size) {
-    // 패널 먼저 띄우고 탐색 표시, 재생 시작/늦은 플레이어 자동 감지 (최대 8초)
+    // 패널 먼저 띄우고 탐색 표시, 재생 시작/늦은 플레이어 자동 감지 (최대 2.5초)
     const searching = doc.createElement("div");
     searching.id = "_v";
     searching._r = true; // 탐색 중 재실행하면 패널이 중복으로 쌓이지 않게
@@ -134,7 +134,7 @@
     searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요 · 눌러서 취소"; // DOM에 붙인 뒤 텍스트를 넣어야 라이브 영역으로 읽히는 기기가 있음
     let cancelled = false;
     searching.onclick = () => { cancelled = true; searching.remove(); };
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 2500; // 이미지 전용 페이지에서 오래 기다리지 않게
     while (!cand.size && !cancelled && Date.now() < deadline) {
       await sleep(500);
       if (!cancelled) collect();
@@ -457,7 +457,7 @@
       if (!r.ok) throw 0;
       const buf = await r.arrayBuffer();
       const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
-      saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), `_img${++imgCount}`);
+      saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), `_${++imgCount}`);
     } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
   };
   imgBtn.onclick = () => {
