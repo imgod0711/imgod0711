@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.55-dev";
+  const VER = "1.2.56-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -432,12 +432,23 @@
         const v = doc.createElement("video");
         v.muted = true; v.playsInline = true; v.preload = "metadata"; v.crossOrigin = "anonymous";
         v.onloadeddata = () => { try { v.currentTime = Math.min(1, (v.duration || 2) / 2); } catch {} };
+        let seekTry = 0;
         v.onseeked = () => {
           try {
             const cv = doc.createElement("canvas");
             cv.width = 112; cv.height = 64;
-            cv.getContext("2d").drawImage(v, 0, 0, 112, 64);
-            thumb.src = cv.toDataURL("image/jpeg", .7);
+            const ctx = cv.getContext("2d");
+            ctx.drawImage(v, 0, 0, 112, 64);
+            const px = ctx.getImageData(0, 0, 112, 64).data;
+            let sum = 0;
+            for (let i = 0; i < px.length; i += 40) sum += px[i] + px[i + 1] + px[i + 2];
+            const avg = sum / (px.length / 40) / 3;
+            if (avg < 12 && seekTry < 3 && v.duration) { // 검은 화면이면 다른 장면 시도
+              seekTry++;
+              v.currentTime = v.duration * (.25 + seekTry * .2);
+              return;
+            }
+            if (avg >= 12) thumb.src = cv.toDataURL("image/jpeg", .7);
           } catch {}
           v.removeAttribute("src"); v.load();
         };
@@ -786,7 +797,8 @@
       removeEventListener("scroll", onScroll, { capture: true });
       return;
     }
-    if (e.composedPath && e.composedPath().includes(panel)) return; // 패널 내부 스크롤 제외
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.includes(panel) || path.includes(listEl) || path.includes(card)) return; // 패널 내부 스크롤 제외
     // 스크롤로는 닫지 않는다. ✕를 누를 때까지 축소만 된다.
     if (!panel._r && imgShown) miniPct.textContent = "이미지";
     collapse();
