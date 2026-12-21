@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.25-dev";
+  const VER = "1.2.26-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -420,10 +420,10 @@
     listEl.append(b);
     return b;
   });
-  rows.forEach((r, i) => { // 다운로드 불가 후보는 숨김
+  rows.forEach((r, i) => { // 다운로드 가능한 후보만 표시 (확인 전에는 숨김)
+    r.style.display = "none";
     probeCand(list[i]).then((ok) => {
-      if (ok) return;
-      r.style.display = "none";
+      if (ok) { r.style.display = ""; return; }
       if (selected.has(i) && !panel._r) { selected.delete(i); refreshSelection(); }
     });
   });
