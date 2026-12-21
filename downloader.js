@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.34-dev";
+  const VER = "1.2.35-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1160,9 +1160,9 @@
       im.alt = ""; im.onerror = () => im.remove(); im.src = u;
       miniThumbs.append(im);
     });
-    if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
     panel._r = true;
+    if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
     primaryBtn.disabled = true;
     primaryBtn.style.opacity = "1"; // disabled 기본 흐림으로 "받는 중…"이 옅어지지 않게
     primaryBtn.textContent = "받는 중…";
