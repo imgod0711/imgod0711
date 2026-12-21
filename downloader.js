@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.7-dev";
+  const VER = "2.2.8-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1055,10 +1055,9 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    const rank = (part) => /^영상/.test(part) ? 0 : /남은/.test(part) ? 3 : /[KM]B\/s/.test(part) ? 2 : 1;
+    const rank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : 2;
     const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
-      .sort((a, b) => rank(a) - rank(b)); // 윗줄 영상·받은 양, 아랫줄 속도·남은 시간
-    if (!retrying && miniParts.length && !/^영상/.test(miniParts[0])) miniParts.unshift(""); // 영상 개수 없으면 윗줄 왼쪽 비움
+      .sort((a, b) => rank(a) - rank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
     miniDetail.replaceChildren(...miniParts.map((part) => el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box", part)));
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
