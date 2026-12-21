@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.73-dev";
+  const VER = "1.2.74-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -532,6 +532,7 @@
       const buf = await r.arrayBuffer();
       const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
       saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), `_${++imgCount}`);
+      try { doneHist.add(histKey(u)); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500))); } catch {}
     } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
   };
   imgBtn.onclick = () => {
@@ -619,7 +620,7 @@
         el("b", wrap + ";font-size:15px;font-weight:600",
           ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "_" + (i + 1) + "." + iExt),
         resEl,
-        el("small", wrap + `;font-size:13px;color:${C.sub}`, "다운로드 안 받음")
+        el("small", wrap + `;font-size:13px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음")
       );
       thumb.addEventListener("load", () => {
         if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
@@ -690,7 +691,7 @@
   const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
   const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "↓ 받는 중…");
   const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`);
-  const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;box-sizing:border-box`, "두 번 눌러 펼치기");
+  const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;box-sizing:border-box`, "패널 열기");
   miniRow.append(miniPct, miniDetail, miniHint);
   const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
   const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:2px;box-sizing:border-box`);
@@ -1216,7 +1217,21 @@
   primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
     const already = [...selected].filter((i) => doneHist.has(histKey(list[i].u)));
-    if (already.length && !confirm(`이미 받은 파일이 ${already.length}개 있어요. 다시 받을까요?`)) return;
+    if (already.length) {
+      const choice = await new Promise((resolve) => {
+        const row = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
+        const mk = (label, val) => {
+          const btn = el("button", `flex:1;min-height:40px;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, label);
+          btn.onclick = () => { row.remove(); resolve(val); };
+          return btn;
+        };
+        row.append(mk("안 받은 것만", "new"), mk("전체 다운로드", "all"), mk("취소", "cancel"));
+        card.insertBefore(row, actions);
+      });
+      if (choice === "cancel") return;
+      if (choice === "new") already.forEach((i) => selected.delete(i));
+      if (!selected.size && !selectedImgs.size) return;
+    }
     selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
     miniThumbs.replaceChildren();
     const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
