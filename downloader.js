@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.62-dev";
+  const VER = "1.2.63-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -388,7 +388,7 @@
     } catch { return false; }
   };
   const rows = list.map((c, idx) => {
-    const b = el("button", rowCss(idx === 0));
+    const b = el("div", rowCss(idx === 0));
     b.setAttribute("role", "checkbox");
     b.setAttribute("aria-checked", idx === 0 ? "true" : "false");
     let host = "";
@@ -595,7 +595,7 @@
     };
     if (imgUrls.length > 1) listEl.append(imgAllBtn);
     imgUrls.forEach((u, i) => {
-      const b = el("button", rowCss(false));
+      const b = el("div", rowCss(false));
       const check = el("span",
         `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box`,
         "✓\uFE0E");
