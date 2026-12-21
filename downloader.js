@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.10-dev";
+  const VER = "1.2.11-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -13,7 +13,7 @@
   const fail = (m) => { throw Error(m); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)").matches;
-  const bgAlpha = reducedTransparency ? ".97" : ".42"; // 리퀴드 글래스: 뒤가 비치되 텍스트는 읽히게 // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
+  const bgAlpha = reducedTransparency ? ".97" : ".62"; // 리퀴드 글래스: 뒤가 비치되 텍스트는 읽히게 // 투명도 줄이기 설정이면 패널을 거의 불투명하게 (HIG)
   const panelBlur = reducedTransparency ? "none" : "blur(36px) saturate(2.1) brightness(1.08) contrast(1.02)"; // 투명도 줄이기면 블러도 꺼서 뒤 내용이 비치지 않게
   const moreContrast = matchMedia("(prefers-contrast: more)").matches; // 대비 강화 설정이면 보조 텍스트·테두리를 진하게
   const forcedColors = matchMedia("(forced-colors: active)").matches; // Windows 고대비에선 그림자·배경이 강제 팔레트로 대체됨
@@ -245,10 +245,10 @@
   // 사이트 CSS 간섭과 CSP(style-src)가 인라인 <style>을 막는 경우를 피하려고
   // 섀도우 DOM + CSSOM(style 속성 직접 설정)으로만 스타일링한다.
   const C = dark
-    ? { text: "#f5f5f7", sub: moreContrast ? "#d1d1d6" : "#98989f", bg: `rgba(28,28,30,${bgAlpha})`, border: `rgba(255,255,255,${moreContrast ? ".35" : ".14"})`,
+    ? { text: "#f5f5f7", sub: moreContrast ? "#e5e5ea" : "#c7c7cc", bg: `rgba(28,28,30,${bgAlpha})`, border: `rgba(255,255,255,${moreContrast ? ".35" : ".14"})`,
         row: "rgba(120,120,128,.20)", accent: "#0a84ff", accentBg: "rgba(10,132,255,.22)",
         danger: "#ff453a", dangerBg: "rgba(255,69,58,.16)", track: "rgba(120,120,128,.35)" }
-    : { text: "#1c1c1e", sub: moreContrast ? "#48484a" : "#6e6e73", bg: `rgba(250,250,252,${bgAlpha})`, border: `rgba(60,60,67,${moreContrast ? ".38" : ".18"})`,
+    : { text: "#1c1c1e", sub: moreContrast ? "#3a3a3c" : "#48484a", bg: `rgba(250,250,252,${bgAlpha})`, border: `rgba(60,60,67,${moreContrast ? ".38" : ".18"})`,
         row: "rgba(120,120,128,.10)", accent: "#007aff", accentBg: "rgba(0,122,255,.14)",
         danger: "#ff3b30", dangerBg: "rgba(255,59,48,.12)", track: "rgba(120,120,128,.25)" };
   const el = (tag, css, text) => {
