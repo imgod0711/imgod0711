@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.16-dev";
+  const VER = "1.2.17-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -685,10 +685,9 @@
       return;
     }
     if (e.composedPath && e.composedPath().includes(panel)) return; // 패널 내부 스크롤 제외
-    if (panel._r || imgShown) { // 이미지 추출 중에도 닫지 않고 축소
-      if (!panel._r) miniPct.textContent = "이미지";
-      collapse();
-    } else { removeEventListener("scroll", onScroll, { capture: true }); panel.remove(); }
+    // 스크롤로는 닫지 않는다. ✕를 누를 때까지 축소만 된다.
+    if (!panel._r && imgShown) miniPct.textContent = "이미지";
+    collapse();
   };
   addEventListener("scroll", onScroll, { passive: true, capture: true });
   const onKey = (e) => {
