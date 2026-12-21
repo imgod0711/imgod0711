@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.39-dev";
+  const VER = "1.2.40-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -145,7 +145,7 @@
     searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요 · 눌러서 취소"; // DOM에 붙인 뒤 텍스트를 넣어야 라이브 영역으로 읽히는 기기가 있음
     let cancelled = false;
     searching.onclick = () => { cancelled = true; searching.remove(); };
-    const deadline = Date.now() + 2500; // 이미지 전용 페이지에서 오래 기다리지 않게
+    const deadline = Date.now() + 1200; // 이미지 전용 페이지에서 오래 기다리지 않게
     while (!cand.size && !cancelled && Date.now() < deadline) {
       await sleep(500);
       if (!cancelled) collect();
