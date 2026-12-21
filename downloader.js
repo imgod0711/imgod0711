@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.7-dev";
+  const VER = "1.2.8-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -300,6 +300,8 @@
     head.addEventListener("pointermove", move);
     head.addEventListener("pointerup", up);
   });
+  const grabber = el("div", `width:36px;height:5px;border-radius:3px;background:${C.sub};opacity:.45;margin:0 auto 12px;box-sizing:border-box`); // 드래그 손잡이
+  head.append(grabber);
   const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
   const ttl = el("div",
     "font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all;box-sizing:border-box",
