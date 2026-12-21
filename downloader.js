@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.12-dev";
+  const VER = "1.2.13-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -449,6 +449,16 @@
     `margin-top:8px;min-height:40px;width:100%;border-radius:14px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
     "이미지 추출");
   let imgShown = false;
+  const selectedImgs = new Set();
+  const saveImg = async (u) => {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) throw 0;
+      const buf = await r.arrayBuffer();
+      const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
+      saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), "_img");
+    } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
+  };
   imgBtn.onclick = () => {
     if (imgShown) return;
     imgShown = true;
@@ -460,19 +470,25 @@
     const og = doc.querySelector('meta[property="og:image"]');
     if (og && og.content) urls.add(og.content);
     if (videoEl && videoEl.poster) urls.add(videoEl.poster);
-    const saveImg = async (u) => {
-      try {
-        const r = await fetch(u);
-        if (!r.ok) throw 0;
-        const buf = await r.arrayBuffer();
-        const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
-        saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), "_img");
-        setStatus("완료 · 이미지 저장", 1, true);
-      } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
-    };
     [...urls].slice(0, 20).forEach((u, i) => {
-      const b = el("button", rowCss(false), `이미지 ${i + 1} 저장`);
-      b.onclick = () => saveImg(u);
+      const b = el("button", rowCss(false));
+      const check = el("span",
+        `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box`,
+        "✓\uFE0E");
+      const thumb = el("img",
+        "width:64px;height:36px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+      thumb.alt = "";
+      thumb.loading = "lazy";
+      thumb.onerror = () => thumb.remove();
+      thumb.src = u;
+      b.append(check, thumb, el("span", "flex:1;min-width:0;box-sizing:border-box",
+        `이미지 ${i + 1} (눌러서 선택, 다운로드와 같이 저장)`));
+      b.onclick = () => {
+        if (selectedImgs.has(u)) selectedImgs.delete(u); else selectedImgs.add(u);
+        const on = selectedImgs.has(u);
+        b.style.cssText = rowCss(on);
+        check.style.visibility = on ? "visible" : "hidden";
+      };
       listEl.append(b);
     });
     if (videoEl && videoEl.videoWidth) {
@@ -1060,6 +1076,7 @@
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
+    selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
     panel._r = true;
     primaryBtn.disabled = true;
