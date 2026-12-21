@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.43-dev";
+  const VER = "1.2.44-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -154,7 +154,7 @@
     if (cancelled) return;
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
-  const list = allCands.slice(0, 20); // 광고 후보도 숨기지 않고 전부 표시 (점수 순서는 유지)
+  const list = allCands.slice(0, 50); // 광고 후보도 숨기지 않고 전부 표시 (점수 순서는 유지)
 
   // ================= 제목 찾기 =================
   const titles = new Map();
