@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.8-dev";
+  const VER = "2.2.9-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -884,7 +884,7 @@
   // 축소 패널은 줄글 대신 큰 퍼센트 + 작은 상세 + 진행 바
   const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
   const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "↓ 받는 중…");
-  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;column-gap:8px;row-gap:1px;box-sizing:border-box`); // 정보 2열
+  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;display:grid;grid-template-columns:1fr auto 1fr;column-gap:6px;row-gap:1px;box-sizing:border-box`); // 정보 2열
   const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;text-align:right;line-height:1.05;white-space:pre-line;box-sizing:border-box`, "두 번 눌러\n패널 열기");
   miniRow.append(miniPct, miniDetail, miniHint);
   const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
@@ -1058,7 +1058,12 @@
     const rank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : 2;
     const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
       .sort((a, b) => rank(a) - rank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
-    miniDetail.replaceChildren(...miniParts.map((part) => el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box", part)));
+    const cells = [];
+    miniParts.forEach((part, i) => {
+      cells.push(el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box", part));
+      if (i % 2 === 0 && miniParts[i + 1] !== undefined) cells.push(el("span", `color:${C.border};box-sizing:border-box`, "|")); // 열 구분
+    });
+    miniDetail.replaceChildren(...cells);
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
