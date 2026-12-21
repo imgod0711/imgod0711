@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.47-dev";
+  const VER = "1.2.48-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -373,7 +373,11 @@
   const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
     try {
       const r = await fetch(c.u, { method: "HEAD" });
-      if (r.ok) return true;
+      if (r.ok) {
+        const ct = (r.headers.get("content-type") || "").toLowerCase();
+        if (!ct || /video|mpegurl|octet-stream|mp4|webm/.test(ct)) return true;
+        return false; // HTML 등 진짜 동영상이 아님
+      }
       if (r.status === 403 || r.status === 404) return false;
     } catch {}
     try {
@@ -584,7 +588,7 @@
         "width:56px;height:32px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
-      thumb.onerror = () => thumb.remove();
+      thumb.onerror = () => b.remove(); // 진짜 이미지가 아니면 목록에서 제외
       thumb.src = u;
       b.append(check, thumb, el("span", "flex:1;min-width:0;box-sizing:border-box",
         `이미지 ${i + 1} (눌러서 선택, 다운로드와 같이 저장)`));
