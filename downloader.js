@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.72-dev";
+  const VER = "1.2.73-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -327,7 +327,7 @@
   // 받은 기록 (이 사이트 브라우저 저장소)
   const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
-  const selected = new Set(list.length ? [0] : []);
+  const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const rowCss = (on) =>
     "position:relative;display:grid;grid-template-columns:128px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:84px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
@@ -365,17 +365,8 @@
     else list.forEach((_, i) => selected.add(i));
     refreshSelection();
   };
-  const okOnlyBtn = el("button",
-    `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
-    "가능한 것만 선택");
-  okOnlyBtn.onclick = async () => {
-    const oks = await Promise.all(list.map((c) => probeCand(c)));
-    selected.clear();
-    oks.forEach((ok, i) => { if (ok) selected.add(i); });
-    refreshSelection();
-  };
   const selBtnRow = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
-  selBtnRow.append(selRow, okOnlyBtn);
+  selBtnRow.append(selRow);
   if (list.length > 1) card.insertBefore(selBtnRow, listEl);
   const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
     try {
@@ -416,8 +407,7 @@
     const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
     meta.append(
       el("b", wrap + ";font-size:15px;font-weight:600", fileName),
-      el("small", wrap + `;font-size:13px;color:${C.sub}`,
-        `해상도 ${resHint || "확인 중"}`),
+      (() => { const r = el("small", wrap + `;font-size:13px;color:${C.sub}`, `해상도 ${resHint || "확인 중"}`); meta._res = r; return r; })(),
       el("small", wrap + `;font-size:13px;color:${C.sub}`,
         doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음")
     );
@@ -461,6 +451,12 @@
           v.removeAttribute("src"); v.load();
         };
         v.src = c.u;
+      }
+      if (c.type === "FILE" && !resHint) { // 두 번째부터도 실제 해상도 확인
+        const mv = doc.createElement("video");
+        mv.muted = true; mv.preload = "metadata";
+        mv.onloadedmetadata = () => { if (mv.videoHeight) meta._res.textContent = `해상도 ${mv.videoWidth}×${mv.videoHeight}`; mv.removeAttribute("src"); mv.load(); };
+        mv.src = c.u;
       }
       b.append(check, thumb, meta);
     } else {
