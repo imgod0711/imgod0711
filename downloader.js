@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.22-dev";
+  const VER = "1.2.23-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -63,6 +63,11 @@
       .replace(/\\u003d/gi, "=");
     (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v)(?:\?[^\s"'<>\\]*)?/gi) || [])
       .forEach((u) => addCand(u, score));
+    try { // %2F 등으로 인코딩된 주소
+      const dec = decodeURIComponent(clean);
+      if (dec !== clean) (dec.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v)(?:\?[^\s"'<>\\]*)?/gi) || [])
+        .forEach((u) => addCand(u, score - 2));
+    } catch {}
   };
   const scanRoot = (root, baseScore) => {
     // video/source 태그와 data-* 속성
@@ -82,6 +87,14 @@
     ).forEach((el) => addCand(el.content, baseScore + 25));
     // 스크립트 안의 URL
     root.querySelectorAll("script").forEach((el) => scanText(el.textContent, baseScore + 12));
+    // 동영상 파일 링크
+    root.querySelectorAll("a[href]").forEach((a) => addCand(a.href, baseScore + 15));
+    // 모든 속성에 숨은 주소
+    root.querySelectorAll("*").forEach((el) => {
+      for (const at of el.attributes || []) {
+        if (/\.(m3u8|mpd|mp4|webm|mov|m4v)(?:[?#]|$)/i.test(at.value)) scanText(at.value, baseScore + 8);
+      }
+    });
     // 섀도우 DOM 안의 video
     root.querySelectorAll("div,section,article,main").forEach((el) => {
       if (el.shadowRoot) {
@@ -109,9 +122,7 @@
       } catch {} // 교차 출처는 접근 불가
     });
     // 4) 그래도 없으면 전체 HTML 스캔 (느리므로 마지막 수단)
-    if (!cand.size) {
-      try { scanText(doc.documentElement.innerHTML, 30); } catch {}
-    }
+    try { scanText(doc.documentElement.innerHTML, 30); } catch {}
   };
   collect();
   if (!cand.size) {
@@ -143,7 +154,7 @@
     if (cancelled) return;
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
-  const list = allCands.slice(0, 9); // 광고 후보도 숨기지 않고 전부 표시 (점수 순서는 유지)
+  const list = allCands.slice(0, 20); // 광고 후보도 숨기지 않고 전부 표시 (점수 순서는 유지)
 
   // ================= 제목 찾기 =================
   const titles = new Map();
