@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.56-dev";
+  const VER = "1.2.57-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -46,7 +46,7 @@
     let s = score + (type === "FILE" ? 0 : 20);
     const low = u.toLowerCase();
     if (/master|playlist|index|main|stream/.test(low)) s += 8;
-    const isAd = /ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo/.test(low);
+    const isAd = /ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo|banner|logo|icon|sprite|doubleclick|googlesyndication|adservice/.test(low);
     if (isAd) s -= 35;
     if (/1080|720|2160|4k/.test(low)) s += 4;
     if (/(360|240|144)p?\b/.test(low)) s -= 6;
