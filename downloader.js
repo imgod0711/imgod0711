@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.64-dev";
+  const VER = "1.2.65-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -473,7 +473,7 @@
     const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
     order.forEach((i) => listEl.append(rows[i]));
     rows.forEach((r, i) => {
-      if (oks[i]) { r.style.display = ""; return; }
+      if (oks[i]) { r.style.display = "grid"; return; } // ""면 grid 배치가 사라져 글자가 아래로 감
       r.style.display = "none";
       if (selected.has(i) && !panel._r) { selected.delete(i); refreshSelection(); }
     });
