@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.75-dev";
+  const VER = "1.2.76-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -399,9 +399,8 @@
     check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
     const meta = el("span", "flex:1;min-width:0;box-sizing:border-box"); // 이미지 항목과 같은 표시
     const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
-    const resHint = resM
-      ? (resM[2] ? `${resM[1]}×${resM[2]}` : `${resM[1]}p`)
-      : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
+    const resHint = resM && resM[2] ? `${resM[1]}×${resM[2]}`
+      : (idx === 0 && videoEl && videoEl.videoWidth ? `${videoEl.videoWidth}×${videoEl.videoHeight}` : ""); // 해상도는 n×n 형식
     const ext = c.type === "FILE" ? (c.u.match(/\.(mp4|webm|mov|m4v)/i)?.[1] || "mp4") :
       c.type === "DASH" ? "mp4" : "ts";
     const fileName = ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "." + ext;
