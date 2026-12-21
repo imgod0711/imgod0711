@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.13-dev";
+  const VER = "1.2.14-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -463,14 +463,35 @@
     if (imgShown) return;
     imgShown = true;
     const urls = new Set();
+    const addUrl = (u) => {
+      if (!u || u.startsWith("data:")) return;
+      try { urls.add(new URL(u, location.href).href); } catch {}
+    };
+    const srcsetBest = (ss) => { // srcset에서 가장 큰 후보
+      if (!ss) return "";
+      const parts = ss.split(",").map((x) => x.trim().split(/\s+/)).filter((x) => x[0]);
+      parts.sort((a, b) => (parseInt(b[1]) || 0) - (parseInt(a[1]) || 0));
+      return parts.length ? parts[0][0] : "";
+    };
     doc.querySelectorAll("img").forEach((im) => {
-      const u = im.currentSrc || im.src;
-      if (u && !u.startsWith("data:") && (im.naturalWidth >= 100 || !im.naturalWidth)) urls.add(u);
+      if (im.naturalWidth && im.naturalWidth < 40) return; // 아이콘 제외
+      addUrl(im.currentSrc || im.src);
+      addUrl(srcsetBest(im.srcset));
+      for (const a of ["data-src", "data-original", "data-lazy-src", "data-url"]) addUrl(im.getAttribute(a));
+    });
+    doc.querySelectorAll("picture source, video source").forEach((so) => addUrl(srcsetBest(so.srcset)));
+    doc.querySelectorAll("a[href]").forEach((a) => {
+      if (/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(a.href)) addUrl(a.href);
+    });
+    doc.querySelectorAll("div,section,article,figure,span").forEach((e) => { // CSS 배경 이미지
+      const bg = getComputedStyle(e).backgroundImage;
+      const m = bg && bg.match(/url\(["']?([^"')]+)["']?\)/);
+      if (m) addUrl(m[1]);
     });
     const og = doc.querySelector('meta[property="og:image"]');
-    if (og && og.content) urls.add(og.content);
-    if (videoEl && videoEl.poster) urls.add(videoEl.poster);
-    [...urls].slice(0, 20).forEach((u, i) => {
+    if (og) addUrl(og.content);
+    if (videoEl) addUrl(videoEl.poster);
+    [...urls].slice(0, 50).forEach((u, i) => {
       const b = el("button", rowCss(false));
       const check = el("span",
         `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box`,
