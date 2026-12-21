@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.86-dev";
+  const VER = "1.2.87-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -308,7 +308,7 @@
     "font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all;box-sizing:border-box",
     title);
   const sub = el("div", `font-size:13px;color:${C.sub};margin-top:2px;box-sizing:border-box`,
-    list.length ? `후보 ${list.length}개 · ${VER}` : `동영상을 찾지 못했어요 · ${VER}`);
+    list.length ? VER : `동영상을 찾지 못했어요 · ${VER}`);
    titleBox.append(ttl, sub);
   const closeBtn = el("button",
     `width:44px;height:44px;margin:-6px -6px 0 0;border:0;cursor:pointer;background:radial-gradient(circle,rgba(120,120,128,.16) 0 16px,transparent 16px);color:${C.sub};font-size:15px;position:absolute;right:0;top:0;box-sizing:border-box;padding:0`, // 터치 44px(HIG), 보이는 원은 32px 유지
@@ -320,7 +320,7 @@
   const listEl = el("div",
     "margin:14px 0 4px;display:flex;flex-direction:column;gap:6px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
   listEl.setAttribute("role", "group"); // 다중 선택 체크박스 묶음 (radiogroup 아님)
-  listEl.setAttribute("aria-label", "다운로드 후보");
+  listEl.setAttribute("aria-label", "다운로드 목록");
   card.append(listEl);
 
 
