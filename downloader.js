@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.80-dev";
+  const VER = "1.2.81-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -392,14 +392,14 @@
     } catch { return false; }
   };
   const rows = list.map((c, idx) => {
-    const b = el("div", rowCss(idx === 0));
+    const b = el("div", rowCss(list.length === 1 && idx === 0));
     b.setAttribute("role", "checkbox");
-    b.setAttribute("aria-checked", idx === 0 ? "true" : "false");
+    b.setAttribute("aria-checked", list.length === 1 && idx === 0 ? "true" : "false");
     let host = "";
     try { host = new URL(c.u).host; } catch {}
     if (host) b.title = host; // 말줄임된 host 전체를 툴팁으로 확인 (전체 URL·서명 쿼리는 노출하지 않음)
     const check = el("span",
-      `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
+      `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:${list.length === 1 && idx === 0 ? "visible" : "hidden"};box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
       "●"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
     check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
     const meta = el("span", "flex:1;min-width:0;box-sizing:border-box"); // 이미지 항목과 같은 표시
