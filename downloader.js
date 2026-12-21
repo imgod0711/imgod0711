@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.1.7-dev";
+  const VER = "2.2.0";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -395,7 +395,7 @@
     `flex:1;min-height:28px;padding:0 10px;border-radius:14px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
     "전체 선택");
   selRow.onclick = () => {
-    if (panel._r) return; // 받는 중 전체 선택이 바뀌면 완료 후 문구·기록이 어긋남
+    // 다운로드 중에도 전체 선택 가능 (+로 추가)
     const eligible = list.map((_, i) => i).filter((i) => probeOk[i]); // 숨겨진 확인 실패 후보까지 받으려 하지 않게
     if (eligible.length && eligible.every((i) => selected.has(i))) selected.clear();
     else eligible.forEach((i) => selected.add(i));
@@ -534,8 +534,7 @@
         "▶\uFE0E");
       b.append(check, ph, meta);
     }
-    b.onclick = () => {
-      if (panel._r) return; // div 행은 disabled가 안 먹어 받는 중 선택 변경을 직접 막음
+    b.onclick = () => { // 다운로드 중에도 골라서 +로 추가 가능
       if (selected.has(idx)) selected.delete(idx); else { selected.add(idx); prefetchText(c); }
       refreshSelection();
     };
@@ -594,18 +593,25 @@
     `flex:1;width:100%;min-width:0;min-height:40px;border-radius:16px;border:0;cursor:pointer;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font:inherit;font-size:15px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
   const queuedImgs = new Set(); // 다운로드 중 +로 추가한 이미지 (영상 끝나면 저장)
+  const vidQueue = []; // 다운로드 중 +로 추가한 영상 대기열
+  const vidQueued = new Set();
   const addImgBtn = el("button",
     `flex:none;width:52px;min-height:40px;border-radius:16px;border:0;cursor:pointer;background:${C.accentBg};color:${C.accent};font:inherit;font-size:15px;font-weight:700;box-sizing:border-box;padding:0`,
     "+");
   addImgBtn.hidden = true;
-  addImgBtn.setAttribute("aria-label", "선택한 이미지 다운로드에 추가");
+  addImgBtn.setAttribute("aria-label", "선택한 영상·이미지 다운로드에 추가");
   const syncAddImgBtn = () => {
-    const pending = [...selectedImgs].filter((u) => !queuedImgs.has(u)).length;
-    addImgBtn.textContent = pending ? `+${pending}` : queuedImgs.size ? "✓" : "+";
+    const pending = [...selectedImgs].filter((u) => !queuedImgs.has(u)).length
+      + [...selected].filter((i) => !vidQueued.has(i)).length;
+    addImgBtn.textContent = pending ? `+${pending}` : (queuedImgs.size || vidQueued.size) ? "✓" : "+";
     addImgBtn.disabled = !pending;
     addImgBtn.style.opacity = pending ? "1" : ".55";
   };
-  addImgBtn.onclick = () => { selectedImgs.forEach((u) => queuedImgs.add(u)); syncAddImgBtn(); };
+  addImgBtn.onclick = () => {
+    selectedImgs.forEach((u) => queuedImgs.add(u));
+    [...selected].sort((a, b) => a - b).forEach((i) => { if (!vidQueued.has(i)) { vidQueued.add(i); vidQueue.push(i); } });
+    syncAddImgBtn();
+  };
   const cancelBtn = el("button",
     `flex:1;min-height:40px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
     "취소");
@@ -1643,7 +1649,10 @@
       miniThumbs.append(im);
     });
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
-    queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u)); addImgBtn.hidden = !imgShown; if (imgShown) syncAddImgBtn();
+    queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u));
+    vidQueue.length = 0; vidQueued.clear();
+    [...selected].sort((a, b) => a - b).forEach((i) => { vidQueued.add(i); vidQueue.push(i); });
+    addImgBtn.hidden = !(imgShown || list.length > 1); if (!addImgBtn.hidden) syncAddImgBtn();
     panel._r = true;
     if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
     primaryBtn.disabled = true;
@@ -1657,8 +1666,7 @@
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
     pauseBtn.setAttribute("aria-pressed", "false");
-    rows.forEach((r) => { r.disabled = true; r.style.opacity = ".55"; }); // 비활성 상태가 보이게
-    selRow.disabled = true; selRow.style.opacity = ".55"; // 이미지 추출은 다운로드 중에도 가능
+    // 영상·이미지 선택과 추출은 다운로드 중에도 가능 (+로 추가)
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
@@ -1728,12 +1736,13 @@
       else stopMedia();
     };
     try {
-      const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
-      if (!items.length && !selectedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
+      const items = [];
+      if (!vidQueue.length && !selectedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
       const results = [];
-      for (let n = 0; n < items.length; n++) { // 1개씩 순서대로 (하나 실패해도 나머지는 계속)
-        const item = items[n];
-        const tag = items.length > 1 ? "_" + (n + 1) : "";
+      for (let n = 0; vidQueue.length; n++) { // 1개씩 순서대로, 다운로드 중 +로 추가하면 뒤에 이어 받음
+        const item = list[vidQueue.shift()];
+        items.push(item);
+        const tag = vidQueued.size > 1 ? "_" + (n + 1) : "";
         try {
           if (item.type === "HLS" || item.type === "DASH") {
             const { segs, audio, subs } = item.type === "HLS"
@@ -1815,7 +1824,7 @@
       subRow.style.display = "none";
       closeBtn.style.display = "";
       if (focusLost) closeBtn.focus();
-      rows.forEach((r) => { r.disabled = false; r.style.opacity = ""; });
+
       selRow.disabled = false; selRow.style.opacity = "";
     }
   };
