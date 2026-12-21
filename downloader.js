@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.69-dev";
+  const VER = "1.2.70-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -539,6 +539,7 @@
   imgBtn.onclick = () => {
     if (imgShown) return;
     imgShown = true;
+    imgBtn.style.display = "none"; // 추출 후 버튼 숨김
     const urls = new Set();
     const addUrl = (u) => {
       if (!u || u.startsWith("data:")) return;
