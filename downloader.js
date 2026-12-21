@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.17-dev";
+  const VER = "1.2.18-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -509,6 +509,15 @@
         const on = selectedImgs.has(u);
         b.style.cssText = rowCss(on);
         check.style.visibility = on ? "visible" : "hidden";
+        if (!list.length) { // 동영상 없이 이미지만 받는 경우
+          primaryBtn.disabled = !selectedImgs.size;
+          primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
+          primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
+          primaryBtn.onclick = () => {
+            selectedImgs.forEach((x) => saveImg(x));
+            setStatus(`완료 · 이미지 ${selectedImgs.size}개 저장`, 1, true);
+          };
+        }
       };
       listEl.append(b);
     });
