@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.11-dev";
+  const VER = "1.2.12-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -444,8 +444,56 @@
   pauseBtn.setAttribute("aria-pressed", "false"); // 토글 상태는 라벨만이 아니라 상태로도 전달
   const subRow = el("div", "display:none;gap:8px;margin-top:8px;box-sizing:border-box");
   subRow.append(pauseBtn, cancelBtn);
+  // 이미지 추출: 페이지 이미지·포스터·현재 화면을 골라 저장
+  const imgBtn = el("button",
+    `margin-top:8px;min-height:40px;width:100%;border-radius:14px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
+    "이미지 추출");
+  let imgShown = false;
+  imgBtn.onclick = () => {
+    if (imgShown) return;
+    imgShown = true;
+    const urls = new Set();
+    doc.querySelectorAll("img").forEach((im) => {
+      const u = im.currentSrc || im.src;
+      if (u && !u.startsWith("data:") && (im.naturalWidth >= 100 || !im.naturalWidth)) urls.add(u);
+    });
+    const og = doc.querySelector('meta[property="og:image"]');
+    if (og && og.content) urls.add(og.content);
+    if (videoEl && videoEl.poster) urls.add(videoEl.poster);
+    const saveImg = async (u) => {
+      try {
+        const r = await fetch(u);
+        if (!r.ok) throw 0;
+        const buf = await r.arrayBuffer();
+        const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
+        saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), "_img");
+        setStatus("완료 · 이미지 저장", 1, true);
+      } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
+    };
+    [...urls].slice(0, 20).forEach((u, i) => {
+      const b = el("button", rowCss(false), `이미지 ${i + 1} 저장`);
+      b.onclick = () => saveImg(u);
+      listEl.append(b);
+    });
+    if (videoEl && videoEl.videoWidth) {
+      const b = el("button", rowCss(false), "현재 화면 저장");
+      b.onclick = () => {
+        try {
+          const cv = doc.createElement("canvas");
+          cv.width = videoEl.videoWidth; cv.height = videoEl.videoHeight;
+          cv.getContext("2d").drawImage(videoEl, 0, 0);
+          cv.toBlob((blob) => {
+            if (blob) { saveBlob([blob], ".png", "_frame"); setStatus("완료 · 현재 화면 저장", 1, true); }
+            else setStatus("실패 · 화면을 저장할 수 없어요", null, true);
+          }, "image/png");
+        } catch { setStatus("실패 · 화면을 저장할 수 없어요 (교차 출처 영상)", null, true); }
+      };
+      listEl.append(b);
+    }
+    if (!urls.size && !videoEl) setStatus("이미지를 찾지 못했어요", null, true);
+  };
   actions.append(primaryBtn, subRow);
-  card.append(actions);
+  card.append(imgBtn, actions);
 
   if (!list.length) {
     // 후보 주소가 없는 영상(blob/MSE, 실시간 스트림 등)은 재생 화면을 녹화해 저장
@@ -524,7 +572,7 @@
   const expand = () => {
     if (morphing || mini.style.display !== "block") return;
     if (root.activeElement === mini) miniFocused = true;
-    const old = [head, multiBtn, listEl, progEl, actions];
+    const old = [head, multiBtn, listEl, progEl, imgBtn, actions];
     const from = panel.offsetHeight;
     old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
     progEl.hidden = false; progEl.style.opacity = "1";
@@ -560,7 +608,7 @@
   };
   const collapse = () => {
     if (morphing || !panel._r || mini.style.display === "block") return;
-    const old = [head, multiBtn, listEl, progEl, actions];
+    const old = [head, multiBtn, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
     card.style.position = "relative";
