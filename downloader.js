@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.28-dev";
+  const VER = "1.2.29-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -406,7 +406,7 @@
       ? (resM[2] ? `${resM[1]}×${resM[2]}` : `${resM[1]}p`)
       : (idx === 0 && videoEl && videoEl.videoHeight ? `${videoEl.videoHeight}p` : "");
     meta.append(
-      el("b", "display:block;font-size:15px;font-weight:600;box-sizing:border-box",
+      el("b", "display:block;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box",
         `후보 ${idx + 1} · ${c.type}${resHint ? " · " + resHint : ""}${c.ad ? " · 광고 추정" : ""}${doneHist.has(histKey(c.u)) ? " · 받음" : ""}`),
       el("small",
         `display:block;font-size:12px;color:${C.sub};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`,
@@ -431,13 +431,16 @@
     listEl.append(b);
     return b;
   });
-  rows.forEach((r, i) => { // 다운로드 가능한 후보만 표시 (확인 전에는 숨김)
-    r.style.display = "none";
-    probeCand(list[i]).then((ok) => {
-      if (ok) { r.style.display = ""; return; }
+  Promise.all(list.map((c) => probeCand(c))).then((oks) => { // 가능한 후보만 표시하고 맨 위로
+    const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
+    order.forEach((i) => listEl.append(rows[i]));
+    rows.forEach((r, i) => {
+      if (oks[i]) { r.style.display = ""; return; }
+      r.style.display = "none";
       if (selected.has(i) && !panel._r) { selected.delete(i); refreshSelection(); }
     });
   });
+  rows.forEach((r) => { r.style.display = "none"; }); // 확인 전에는 숨김
 
   const progEl = el("div", "margin-top:14px;box-sizing:border-box");
   progEl.hidden = true;
@@ -1249,7 +1252,7 @@
         const row = rows[list.indexOf(item)];
         const meta = row && row.querySelector("b");
         if (row) row.style.display = "";
-        if (meta) meta.textContent += failedIdx.includes(n) ? " · 다운로드 불가" : " · 다운로드 가능";
+        if (meta) if (failedIdx.includes(n)) meta.textContent += " · 다운로드 불가";
       });
       if (failedIdx.length === items.length) throw results[failedIdx[0]].reason;
       try {
