@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.76-dev";
+  const VER = "1.2.77-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1352,7 +1352,7 @@
         const row = rows[list.indexOf(item)];
         if (row) row.style.display = failedIdx.includes(n) ? "none" : "grid";
       });
-      if (failedIdx.length === items.length) throw results[failedIdx[0]].reason;
+      if (items.length && failedIdx.length === items.length) throw results[failedIdx[0]].reason;
       try {
         // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
         [...selected].forEach((i) => { const k = histKey(list[i].u); doneHist.delete(k); doneHist.add(k); });
