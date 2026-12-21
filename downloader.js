@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.37-dev";
+  const VER = "1.2.38-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -535,7 +535,30 @@
     const og = doc.querySelector('meta[property="og:image"]');
     if (og) addUrl(og.content);
     if (videoEl) addUrl(videoEl.poster);
-    [...urls].slice(0, 100).forEach((u, i) => {
+    const imgUrls = [...urls].slice(0, 100);
+    const imgRows = [];
+    const imgAllBtn = el("button", rowCss(false), "이미지 전체 선택");
+    imgAllBtn.onclick = () => {
+      const all = imgUrls.every((u) => selectedImgs.has(u));
+      imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
+      imgRows.forEach(({ b, check, u }) => {
+        const on = selectedImgs.has(u);
+        b.style.cssText = rowCss(on);
+        check.style.visibility = on ? "visible" : "hidden";
+      });
+      imgAllBtn.textContent = all ? "이미지 전체 선택" : "이미지 전체 해제";
+      if (!list.length) {
+        primaryBtn.disabled = !selectedImgs.size;
+        primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
+        primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
+        primaryBtn.onclick = () => {
+          selectedImgs.forEach((x) => saveImg(x));
+          setStatus(`완료 · 이미지 ${selectedImgs.size}개 저장`, 1, true);
+        };
+      }
+    };
+    if (imgUrls.length > 1) listEl.append(imgAllBtn);
+    imgUrls.forEach((u, i) => {
       const b = el("button", rowCss(false));
       const check = el("span",
         `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box`,
@@ -563,6 +586,7 @@
           };
         }
       };
+      imgRows.push({ b, check, u });
       listEl.append(b);
     });
     if (videoEl && videoEl.videoWidth) {
