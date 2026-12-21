@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.0";
+  const VER = "1.2.2-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -284,7 +284,23 @@
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
-  const head = el("div", "position:relative;box-sizing:border-box;padding-right:44px;min-height:32px");
+  const head = el("div", "position:relative;box-sizing:border-box;padding-right:44px;min-height:32px;touch-action:none;cursor:grab");
+  head.addEventListener("pointerdown", (e) => { // 제목 영역 드래그로 패널 이동
+    if (e.target === closeBtn) return;
+    const r = panel.getBoundingClientRect();
+    const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    panel.style.transform = "none";
+    panel.style.left = r.left + "px";
+    panel.style.top = r.top + "px";
+    head.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      panel.style.left = Math.min(Math.max(0, ev.clientX - dx), innerWidth - r.width) + "px";
+      panel.style.top = Math.min(Math.max(0, ev.clientY - dy), innerHeight - 60) + "px";
+    };
+    const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); };
+    head.addEventListener("pointermove", move);
+    head.addEventListener("pointerup", up);
+  });
   const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
   const ttl = el("div",
     "font-size:17px;font-weight:600;letter-spacing:-.2px;white-space:normal;overflow-wrap:anywhere;word-break:keep-all;box-sizing:border-box",
@@ -419,7 +435,8 @@
   const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
   const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "↓ 받는 중…");
   const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box`);
-  miniRow.append(miniPct, miniDetail);
+  const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;box-sizing:border-box`, "두 번 눌러 펼치기");
+  miniRow.append(miniPct, miniDetail, miniHint);
   const miniTrack = el("span", `display:block;height:4px;border-radius:2px;background:${C.track};overflow:hidden;margin-top:8px;box-sizing:border-box`);
   const miniBar = el("i", `display:block;height:100%;width:0;background:${C.accent};border-radius:2px;box-sizing:border-box`);
   miniTrack.append(miniBar);
