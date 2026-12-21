@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.1";
+  const VER = "2.0.44-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -25,10 +25,17 @@
     // 사이트 배경 밝기를 먼저 보고, 투명하면 시스템 설정을 따른다
     for (const node of [doc.body, doc.documentElement]) {
       if (!node) continue;
-      const m = getComputedStyle(node).backgroundColor.match(/[\d.]+/g);
+      const bg = getComputedStyle(node).backgroundColor;
+      const m = bg.match(/[\d.]+/g);
       if (!m || m.length < 3) continue;
-      const [r, g, b, a = 1] = m.map(Number);
-      if (a === 0) continue;
+      let [r, g, b, a = 1] = m.map(Number);
+      // color(srgb 1 1 1)은 0~1 값이라 그대로 읽으면 흰 배경도 어둡다고 본다. oklch 등
+      // 다른 색 공간은 숫자 의미가 달라 읽지 않고 다음 후보·시스템 설정으로 넘긴다
+      if (bg.startsWith("color(")) {
+        if (!/^color\((?:srgb|display-p3) /.test(bg)) continue;
+        r *= 255; g *= 255; b *= 255;
+      } else if (!bg.startsWith("rgb")) continue;
+      if (a < .5) continue; // 반투명 배경은 뒤 색이 비쳐 테마를 정할 근거가 못 된다
       return (0.299 * r + 0.587 * g + 0.114 * b) < 128;
     }
     return matchMedia("(prefers-color-scheme: dark)").matches;
@@ -38,15 +45,22 @@
   const cand = new Map(); // url -> {u,type,score}
   const addCand = (raw, score) => {
     if (!raw) return;
+    // 스크립트·CSS에서 긁은 주소 끝의 닫는 괄호·쉼표는 주소가 아니다 (서명 쿼리 뒤에 붙으면 404).
+    // 여는 괄호와 짝이 맞는 경우는 주소 일부일 수 있어 남긴다
+    let s0 = String(raw).trim().replace(/[,;]+$/, "");
+    const pairs = { ")": "(", "]": "[", "}": "{" };
+    while (pairs[s0.slice(-1)] &&
+      s0.split(s0.slice(-1)).length > s0.split(pairs[s0.slice(-1)]).length)
+      s0 = s0.slice(0, -1).replace(/[,;]+$/, "");
     let u;
-    try { u = abs(String(raw).trim()); } catch { return; }
-    const m = u.match(/\.(m3u8|mpd|mp4|webm|mov|m4v)(?:[?#]|$)/i);
+    try { u = abs(s0); } catch { return; }
+    const m = u.match(/\.(m3u8|mpd|mp4|webm|mov|m4v)(?:[?#&;]|$)/i); // ?file=video.mp4&token=…처럼 쿼리 안 확장자 뒤에 &가 와도 후보로
     if (!m) return;
     const type = m[1].toLowerCase() === "m3u8" ? "HLS" : m[1].toLowerCase() === "mpd" ? "DASH" : "FILE";
     let s = score + (type === "FILE" ? 0 : 20);
     const low = u.toLowerCase();
     if (/master|playlist|index|main|stream/.test(low)) s += 8;
-    const isAd = /ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo|banner|logo|icon|sprite|doubleclick|googlesyndication|adservice/.test(low);
+    const isAd = /(?:^|[^a-z0-9])ad[sx]?[._/-]|preview|trailer|sample|thumb|teaser|promo|banner|logo|icon|sprite|doubleclick|googlesyndication|adservice/.test(low);
     if (isAd) s -= 35;
     if (/1080|720|2160|4k/.test(low)) s += 4;
     if (/(360|240|144)p?\b/.test(low)) s -= 6;
@@ -60,8 +74,12 @@
       .replace(/&amp;/g, "&")
       .replace(/\\\//g, "/")
       .replace(/\\u0026/gi, "&")
-      .replace(/\\u003d/gi, "=");
-    (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v)(?:\?[^\s"'<>\\]*)?/gi) || [])
+      .replace(/\\u003d/gi, "=")
+      .replace(/\\u002f/gi, "/") // JSON에서 \/ 대신 \u002f·\u003a·\u003f로 이스케이프된 URL도 탐지 (서명 쿼리까지)
+      .replace(/\\u003a/gi, ":")
+      .replace(/\\u003f/gi, "?");
+    // 확장자가 쿼리 안에 있으면(?file=video.mp4&token=…) 뒤의 &서명까지 포함해야 404가 안 난다
+    (clean.match(/[^\s"'<>\\]+?\.(?:m3u8|mpd|mp4|webm|mov|m4v)(?:[?#&][^\s"'<>\\]*)?/gi) || [])
       .forEach((u) => addCand(u, score));
   };
   const scanRoot = (root, baseScore) => {
@@ -280,7 +298,7 @@
   // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
   card.className = "glass";
   root.append(el("style", null,
-    `@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}` +
+    `@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible,[role="checkbox"]:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}` +
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
@@ -297,9 +315,12 @@
       panel.style.left = Math.min(Math.max(0, ev.clientX - dx), innerWidth - r.width) + "px";
       panel.style.top = Math.min(Math.max(0, ev.clientY - dy), innerHeight - 60) + "px";
     };
-    const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); };
+    // pointercancel(터치 중단·브라우저 제스처 가로채기)도 up과 같이 정리하지 않으면
+    // move 리스너가 남아 누르지 않은 포인터 움직임에도 패널이 따라다닌다
+    const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); head.removeEventListener("pointercancel", up); };
     head.addEventListener("pointermove", move);
     head.addEventListener("pointerup", up);
+    head.addEventListener("pointercancel", up);
   });
   const grabber = el("div", `width:36px;height:5px;border-radius:3px;background:${C.sub};opacity:.45;margin:0 auto 12px;transform:translateX(22px);box-sizing:border-box`); // 드래그 손잡이 (head 오른쪽 패딩 44px만큼 보정해 중앙 정렬)
   head.append(grabber);
@@ -326,8 +347,16 @@
 
   // 받은 기록 (이 사이트 브라우저 저장소)
   const histKey = (u) => { try { const x = new URL(u); return x.host + x.pathname; } catch { return u; } };
+  // FILE 확장자는 경로 끝을 먼저 본다. 주소 전체에서 찾으면 .webm 파일도 서명 쿼리의 file=video.mp4 때문에 .mp4로 저장된다.
+  // 경로에 확장자가 없을 때만 쿼리·해시의 확장자를 쓴다 (/download?file=video.webm 형태)
+  const fileExt = (u) => {
+    const [path, ...rest] = u.split(/[?#]/);
+    return ((path.match(/\.(mp4|webm|mov|m4v)$/i) ||
+      rest.join("?").match(/\.(mp4|webm|mov|m4v)(?:[&#;]|$)/i) || [, "mp4"])[1]).toLowerCase();
+  };
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
+  const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const rowCss = (on) =>
     "position:relative;display:grid;grid-template-columns:128px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:84px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
@@ -348,7 +377,8 @@
       r.firstChild.style.visibility = on ? "visible" : "hidden";
     });
     if (typeof selRow !== "undefined") {
-      const all = selected.size >= list.length;
+      const eligible = list.map((_, i) => i).filter((i) => probeOk[i]);
+      const all = eligible.length > 0 && eligible.every((i) => selected.has(i));
       selRow.textContent = all ? "전체 해제" : "전체 선택";
       selRow.style.background = all ? C.accent : C.accentBg; // 활성화/비활성화 구분
       selRow.style.color = all ? "#fff" : C.accent;
@@ -362,29 +392,57 @@
     `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
     "전체 선택");
   selRow.onclick = () => {
-    if (selected.size >= list.length) selected.clear();
-    else list.forEach((_, i) => selected.add(i));
+    if (panel._r) return; // 받는 중 전체 선택이 바뀌면 완료 후 문구·기록이 어긋남
+    const eligible = list.map((_, i) => i).filter((i) => probeOk[i]); // 숨겨진 확인 실패 후보까지 받으려 하지 않게
+    if (eligible.length && eligible.every((i) => selected.has(i))) selected.clear();
+    else eligible.forEach((i) => selected.add(i));
     refreshSelection();
   };
   const selBtnRow = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
   selBtnRow.append(selRow);
   if (list.length > 1) card.insertBefore(selBtnRow, listEl);
   const probeCand = async (c) => { // 실제로 받을 수 있는 영상인지 확인
+    // 응답 없는 후보 하나가 있으면 확인이 끝나지 않아 모든 행이 숨겨진 채로 남는다.
+    // 10초 안에 안 끝나면 그 후보만 제외하고 나머지는 표시한다 (단일 후보는 확인 없이 바로 시작하므로 영향 없음)
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    try { return await (async () => {
     try {
-      const r = await fetch(c.u, { method: "HEAD" });
+      const r = await fetch(c.u, { method: "HEAD", signal: ctrl.signal });
       if (r.ok) {
         const ct = (r.headers.get("content-type") || "").toLowerCase();
-        if (!ct || /video|mpegurl|octet-stream|mp4|webm/.test(ct)) return true;
-        return false; // HTML 등 진짜 동영상이 아님
+        if (!ct || /video|mpegurl|dash|octet-stream|mp4|webm/.test(ct)) return true; // application/dash+xml은 DASH 표준 형식이라 허용 (본문 <MPD 검증은 받을 때 parseDash가 함)
+        if (c.type === "FILE") return false; // FILE은 본문 표식이 없어 형식만으로 판단 (이미지 등을 영상으로 오인 방지)
+        // HLS/DASH는 형식이 text/plain 등으로 잘못 붙은 서버가 있어, 아래 본문 표식(#EXTM3U·<MPD) 확인으로 넘긴다
       }
       if (r.status === 403 || r.status === 404) return false;
     } catch {}
     try {
-      const r = await fetch(c.u, { headers: { Range: "bytes=0-1023" } });
-      if (!r.ok && r.status !== 206) return false;
-      if (c.type === "HLS") return (await r.text()).includes("#EXTM3U");
-      return true;
+      const r = await fetch(c.u, { headers: { Range: "bytes=0-16383" }, signal: ctrl.signal });
+      if (!r.ok && r.status !== 206) { try { r.body?.cancel(); } catch {} return false; }
+      // 앞부분만 읽고 취소: Range를 무시하는 서버가 파일 전체를 보내도 확인만으로 다 받지 않게
+      let head = "";
+      if (r.body?.getReader) {
+        const reader = r.body.getReader(), dec = new TextDecoder();
+        while (head.length < 16384) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          // 청크 하나가 수 MB일 수 있어 필요한 만큼만 디코딩한다 (Range 무시 서버·동시 확인 50개에서 메모리 급증 방지)
+          head += dec.decode(value.subarray(0, Math.max(0, 16384 - head.length)), { stream: true });
+        }
+        try { await reader.cancel(); } catch {}
+      } else if (c.type === "FILE") {
+        // reader 없는 구형 브라우저에서 r.text()는 확인만으로 영상 파일 전체를 받는다. 형식만 보고 판단한다
+        const ct = (r.headers.get("content-type") || "").toLowerCase();
+        try { r.body?.cancel(); } catch {}
+        return !ct.includes("text/html");
+      } else head = await r.text();
+      if (c.type === "HLS") return head.includes("#EXTM3U");
+      if (c.type === "DASH") return head.includes("<MPD"); // 오류 페이지가 mpd 후보로 표시되지 않게
+      const low = head.trimStart().toLowerCase();
+      return !low.startsWith("<!doctype") && !low.startsWith("<html"); // FILE도 오류 페이지는 후보에서 제외
     } catch { return false; }
+    })(); } finally { clearTimeout(timer); }
   };
   const rows = list.map((c, idx) => {
     const b = el("div", rowCss(list.length === 1 && idx === 0));
@@ -401,7 +459,7 @@
     const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
     const resHint = resM && resM[2] ? `${resM[1]}×${resM[2]}`
       : (idx === 0 && videoEl && videoEl.videoWidth ? `${videoEl.videoWidth}×${videoEl.videoHeight}` : ""); // 해상도는 n×n 형식
-    const ext = c.type === "FILE" ? (c.u.match(/\.(mp4|webm|mov|m4v)/i)?.[1] || "mp4") :
+    const ext = c.type === "FILE" ? fileExt(c.u) :
       c.type === "DASH" ? "mp4" : "ts";
     const fileName = ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "." + ext;
     const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
@@ -466,20 +524,27 @@
       b.append(check, ph, meta);
     }
     b.onclick = () => {
+      if (panel._r) return; // div 행은 disabled가 안 먹어 받는 중 선택 변경을 직접 막음
       if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
       refreshSelection();
+    };
+    b.tabIndex = 0; // div 행도 키보드(Enter/Space)로 선택 가능하게
+    b.onkeydown = (e) => {
+      if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); b.click(); }
     };
     listEl.append(b);
     return b;
   });
   Promise.all(list.map((c) => list.length === 1 ? Promise.resolve(true) : probeCand(c))).then((oks) => { // 가능한 후보만 표시 (단일은 바로 시작)
+    oks.forEach((ok, i) => { probeOk[i] = ok; });
     const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
     order.forEach((i) => listEl.append(rows[i]));
     rows.forEach((r, i) => {
       if (oks[i]) { r.style.display = "grid"; return; } // ""면 grid 배치가 사라져 글자가 아래로 감
       r.style.display = "none";
-      if (selected.has(i) && !panel._r) { selected.delete(i); refreshSelection(); }
+      if (selected.has(i) && !panel._r) selected.delete(i);
     });
+    if (!panel._r) refreshSelection(); // 확인 뒤 전체 선택 문구·색을 실제 가능한 후보 기준으로 맞춤
   });
   rows.forEach((r) => { r.style.display = "none"; }); // 확인 전에는 숨김
 
@@ -525,36 +590,67 @@
   let imgShown = false;
   const selectedImgs = new Set();
   let imgCount = 0; // 이미지 파일명 중복 방지
-  const saveImg = async (u) => {
+  const saveImg = async (u) => { // 1=저장, 0=새 탭으로 열음(직접 저장 필요), -1=실패(팝업 차단 등)
     try {
       const r = await fetch(u);
       if (!r.ok) throw 0;
       const buf = await r.arrayBuffer();
-      const ext = (u.match(/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i) || [, "jpg"])[1].toLowerCase();
-      saveBlob([buf], "." + (ext === "jpeg" ? "jpg" : ext), `_${++imgCount}`);
+      if (!buf.byteLength) throw 0; // 빈 응답은 파일명 번호만 소모하지 않게
+      // 확장자는 URL보다 실제 응답 형식을 우선 (주소만 .jpg이고 내용은 png인 경우 방지)
+      const ct = (r.headers.get("content-type") || "").toLowerCase();
+      const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
+      if (ct.includes("text/html") || head.startsWith("<!doctype") || head.startsWith("<html")) throw 0; // 로그인·오류 페이지를 jpg로 저장하고 완료로 표시하지 않게 (새 탭으로 넘김)
+      const extRaw = (ct.match(/image\/(svg\+xml|jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)/) ||
+        u.match(/\.(svg|jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)(?:[?#&;]|$)/i) || [, "jpg"])[1].toLowerCase(); // bmp·tiff·heic를 jpg로 저장하면 열리지 않는 파일이 된다
+      const ext = extRaw === "jpeg" ? "jpg" : extRaw.startsWith("svg") ? "svg" : extRaw; // SVG를 jpg로 저장해 열리지 않는 파일로 만들지 않게
+      saveBlob([buf], "." + ext, `_${++imgCount}`);
       try { doneHist.add(histKey(u)); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500))); } catch {}
-    } catch { window.open(u, "_blank"); } // CORS로 막히면 새 탭에서 직접 저장
+      return 1;
+    } catch { // CORS로 막히면 새 탭에서 직접 저장, 팝업 차단이면 실패로 보고
+      const w = window.open(u, "_blank");
+      if (w) { try { w.opener = null; } catch {} } // noopener를 쓰면 성공해도 null이 와 팝업 차단을 구분 못 하므로 연 뒤 끊음 (새 탭이 이 페이지를 조작하지 못하게)
+      return w ? 0 : -1;
+    }
+  };
+  const saveImgs = async (urls) => { // 동영상 다중 저장과 같이 1개씩 0.2초 간격 (동시 저장 차단·파일명 순서 뒤섞임 방지)
+    const res = { saved: 0, opened: 0, failed: 0 };
+    for (const u of urls) {
+      const r = await saveImg(u);
+      if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
+      await sleep(200);
+    }
+    return res;
   };
   imgBtn.onclick = () => {
-    if (imgShown) return;
+    if (imgShown || panel._r) return; // 받는 중 추출하면 선택·버튼 문구가 다운로드 상태와 섞임
     imgShown = true;
     imgBtn.style.display = "none"; // 추출 후 버튼 숨김
     const urls = new Set();
     const addUrl = (u) => {
       if (!u || u.startsWith("data:")) return;
-      if (/banner|ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return;
+      if (/banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return;
       try { urls.add(new URL(u, location.href).href); } catch {}
     };
     const srcsetBest = (ss) => { // srcset에서 가장 큰 후보
       if (!ss) return "";
-      const parts = ss.split(",").map((x) => x.trim().split(/\s+/)).filter((x) => x[0]);
-      parts.sort((a, b) => (parseInt(b[1]) || 0) - (parseInt(a[1]) || 0));
+      // 쉼표로 자르면 URL 안 쉼표(Cloudinary 변환 옵션 등)에서 주소가 끊긴다. 공백 토큰으로 나눠
+      // 설명자(400w·1.5x)만 따로 읽는다 (parseInt면 1.5x와 1.25x가 동률이 됨)
+      const parts = [];
+      for (const t of ss.trim().split(/\s+/)) {
+        if (t === ",") continue;
+        const d = t.match(/^(\d+(?:\.\d+)?)[wx](?:,(.*))?$/);
+        if (d && parts.length) {
+          parts[parts.length - 1][1] = parseFloat(d[1]);
+          if (d[2]) parts.push([d[2].replace(/,$/, ""), 0]); // "400w,다음주소"처럼 붙은 경우
+        } else parts.push([t.replace(/,$/, ""), 0]);
+      }
+      parts.sort((a, b) => b[1] - a[1]);
       return parts.length ? parts[0][0] : "";
     };
     doc.querySelectorAll("img").forEach((im) => {
       // 배너·광고·로고·아이콘 제외, 받을 만한 이미지만
       const srcLow = (im.currentSrc || im.src || "").toLowerCase();
-      if (/banner|ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/.test(srcLow)) return;
+      if (/banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/.test(srcLow)) return;
       if (im.naturalWidth && (im.naturalWidth < 200 || im.naturalHeight < 100)) return;
       if (im.naturalWidth && im.naturalHeight) {
         const ratio = im.naturalWidth / im.naturalHeight;
@@ -566,12 +662,14 @@
     });
     doc.querySelectorAll("picture source, video source").forEach((so) => addUrl(srcsetBest(so.srcset)));
     doc.querySelectorAll("a[href]").forEach((a) => {
-      if (/\.(jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(a.href)) addUrl(a.href);
+      // 저장·표시 확장자(bmp·tiff·heic·heif 포함)와 수집 기준을 맞춤. svg 링크는 아이콘 노이즈라 기존대로 수집하지 않음
+      if (/\.(jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)(?:[?#&;]|$)/i.test(a.href)) addUrl(a.href); // ?file=pic.jpg&token= 형태도 이미지 링크로
     });
     doc.querySelectorAll("div,section,article,figure,span").forEach((e) => { // CSS 배경 이미지
       const bg = getComputedStyle(e).backgroundImage;
-      const m = bg && bg.match(/url\(["']?([^"')]+)["']?\)/);
-      if (m) addUrl(m[1]);
+      // 배경이 여러 겹(url(...), url(...))이면 첫 겹만 수집됐다. 전부 수집한다
+      // (data:·광고·로고 제외는 addUrl이 그대로 적용)
+      if (bg) for (const m of bg.matchAll(/url\(["']?([^"')]+)["']?\)/g)) addUrl(m[1]);
     });
     const og = doc.querySelector('meta[property="og:image"]');
     if (og) addUrl(og.content);
@@ -579,24 +677,34 @@
     const imgUrls = [...urls].slice(0, 100);
     const imgRows = [];
     const imgAllBtn = el("button", `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
+    const syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
+      const all = imgUrls.length > 0 && imgUrls.every((u) => selectedImgs.has(u));
+      imgAllBtn.textContent = all ? "이미지 전체 해제" : "이미지 전체 선택";
+      imgAllBtn.style.background = all ? C.accent : C.accentBg;
+      imgAllBtn.style.color = all ? "#fff" : C.accent;
+    };
     imgAllBtn.onclick = () => {
+      if (panel._r || !imgUrls.length) return; // 전부 깨져 비면 every가 true라 문구만 뒤집힘
       const all = imgUrls.every((u) => selectedImgs.has(u));
       imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
       imgRows.forEach(({ b, check, u }) => {
         const on = selectedImgs.has(u);
         b.style.cssText = rowCss(on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
         check.style.visibility = on ? "visible" : "hidden";
       });
-      imgAllBtn.textContent = all ? "이미지 전체 선택" : "이미지 전체 해제";
-      imgAllBtn.style.background = all ? C.accentBg : C.accent;
-      imgAllBtn.style.color = all ? C.accent : "#fff";
+      syncImgAllBtn();
       if (!list.length) {
         primaryBtn.disabled = !selectedImgs.size;
         primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
         primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
-        primaryBtn.onclick = () => {
-          selectedImgs.forEach((x) => saveImg(x));
-          setStatus(`완료 · 이미지 ${selectedImgs.size}개 저장`, 1, true);
+        primaryBtn.onclick = async () => {
+          primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
+          const r = await saveImgs([...selectedImgs]);
+          primaryBtn.disabled = !selectedImgs.size;
+          setStatus(r.failed || r.opened
+            ? `이미지 ${r.saved}개 저장` + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") + (r.failed ? ` · ${r.failed}개 실패` : "")
+            : `완료 · 이미지 ${r.saved}개 저장`, r.failed ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
         };
       }
     };
@@ -610,11 +718,29 @@
         "width:128px;height:72px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
-      thumb.onerror = () => b.remove(); // 진짜 이미지가 아니면 목록에서 제외
+      thumb.onerror = () => { // 진짜 이미지가 아니면 목록에서 제외
+        b.remove();
+        const at = imgUrls.indexOf(u);
+        if (at >= 0) imgUrls.splice(at, 1); // 전체 선택이 깨진 이미지를 다시 고르지 않게
+        if (selectedImgs.delete(u)) { // 선택된 뒤 깨진 경우 버튼 개수·상태를 실제 선택과 맞춤
+          if (!list.length) {
+            primaryBtn.disabled = !selectedImgs.size;
+            primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
+            primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
+          } else refreshSelection();
+        }
+        syncImgAllBtn(); // 남은 이미지가 전부 선택 상태가 됐거나 전부 깨진 경우 문구·색 맞춤
+      };
       thumb.src = u;
       const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
       const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
-      const iExt = (u.match(/\.(jpe?g|png|gif|webp|avif)/i)?.[1] || "jpg").replace("jpeg", "jpg");
+      // 표시 확장자도 저장과 같은 기준: 경로 끝을 먼저 보고, 없을 때만 쿼리·해시를 본다.
+      // 주소 전체에서 첫 확장자를 잡으면 .png 파일도 서명 쿼리의 file=photo.jpg 때문에 .jpg로,
+      // 대문자 .JPEG는 .JPEG로 표시돼 실제 저장 파일명과 어긋난다
+      const [iPath, ...iRest] = u.split(/[?#]/);
+      const iExt = ((iPath.match(/\.(svg|jpe?g|png|gif|webp|avif|bmp|tiff|heic|heif)$/i) ||
+        iRest.join("?").match(/\.(svg|jpe?g|png|gif|webp|avif|bmp|tiff|heic|heif)(?:[&#;]|$)/i) || [, "jpg"])[1])
+        .toLowerCase().replace("jpeg", "jpg");
       const resEl = el("small", wrap + `;font-size:13px;color:${C.sub}`, "해상도 확인 중");
       meta.append(
         el("b", wrap + ";font-size:15px;font-weight:600",
@@ -627,20 +753,32 @@
       });
       b.append(check, thumb, meta);
       b.onclick = () => {
+        if (panel._r) return; // 동영상 행과 같은 가드 (div 행은 disabled가 안 먹음)
         if (selectedImgs.has(u)) selectedImgs.delete(u); else selectedImgs.add(u);
         const on = selectedImgs.has(u);
         b.style.cssText = rowCss(on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
         check.style.visibility = on ? "visible" : "hidden";
         refreshSelection();
         if (!list.length) { // 동영상 없이 이미지만 받는 경우
           primaryBtn.disabled = !selectedImgs.size;
           primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
           primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
-          primaryBtn.onclick = () => {
-            selectedImgs.forEach((x) => saveImg(x));
-            setStatus(`완료 · 이미지 ${selectedImgs.size}개 저장`, 1, true);
+          primaryBtn.onclick = async () => {
+            primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
+            const r = await saveImgs([...selectedImgs]);
+            primaryBtn.disabled = !selectedImgs.size;
+            setStatus(r.failed || r.opened
+              ? `이미지 ${r.saved}개 저장` + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") + (r.failed ? ` · ${r.failed}개 실패` : "")
+              : `완료 · 이미지 ${r.saved}개 저장`, r.failed ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
           };
         }
+      };
+      b.tabIndex = 0;
+      b.setAttribute("role", "checkbox");
+      b.setAttribute("aria-checked", "false");
+      b.onkeydown = (e) => {
+        if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); b.click(); }
       };
       imgRows.push({ b, check, u });
       listEl.append(b);
@@ -663,16 +801,25 @@
         if (rec && rec.state === "recording") { rec.stop(); return; }
         try {
           const chunks = [];
-          rec = new MediaRecorder(videoEl.captureStream());
-          rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-          rec.onstop = () => {
+          const r = new MediaRecorder(videoEl.captureStream());
+          rec = r;
+          let recErr = false;
+          r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+          // 오류 뒤에도 onstop이 와서 부분 파일을 완료로 저장할 수 있다. 오류를 표시해두고
+          // onstop에서 실패로 끝내며, 버튼 문구도 시작 상태로 되돌린다
+          r.onerror = () => { recErr = true; };
+          r.onstop = () => {
+            if (rec === r) rec = null;
             primaryBtn.textContent = "재생 녹화 시작";
+            if (recErr) { setStatus("실패 · 녹화 중 오류가 났어요 (DRM 영상일 수 있어요)", null, true); return; }
             const total = chunks.reduce((a, c) => a + c.size, 0);
-            if (total) { saveBlob(chunks, ".webm"); setStatus(`완료 · ${(total / 1048576).toFixed(1)}MB`, 1, true); }
+            // Safari MediaRecorder는 webm이 아니라 mp4로 녹화한다. 실제 컨테이너와
+            // 확장자가 어긋나면 플레이어가 못 여는 파일이 되므로 mimeType을 따른다
+            if (total) { saveBlob(chunks, /mp4/i.test(r.mimeType || "") ? ".mp4" : ".webm"); setStatus(`완료 · ${(total / 1048576).toFixed(1)}MB`, 1, true); }
             else setStatus("실패 · 녹화된 내용이 없어요 (DRM 영상일 수 있어요)", null, true);
           };
           videoEl.play().catch(() => {});
-          rec.start(1000);
+          r.start(1000);
           primaryBtn.textContent = "녹화 중지하고 저장";
           setStatus("녹화 중… 끝나면 중지를 누르세요", null, true);
         } catch {
@@ -730,8 +877,11 @@
     if (root.activeElement === mini) miniFocused = true;
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
     const from = panel.offsetHeight;
-    old.forEach((e) => { e.style.display = e === listEl || e === actions ? "flex" : ""; });
-    progEl.hidden = false; progEl.style.opacity = "1";
+    // 접을 때 none으로 덮은 display를 원래대로: selBtnRow까지 flex로 되돌리지 않으면
+    // 전체 선택 행의 간격·너비가 깨지고, 추출 후 숨긴 이미지 버튼이 다시 나타난다
+    old.forEach((e) => { e.style.display = e === listEl || e === actions || e === selBtnRow ? "flex" : e === imgBtn && imgShown ? "none" : ""; });
+    if (statusEl.textContent) progEl.hidden = false; // 상태가 한 번도 없었으면 빈 진행 바를 보이지 않게
+    progEl.style.opacity = "1";
     card.style.padding = "20px";
     panel.style.opacity = "1";
     mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
@@ -803,6 +953,8 @@
       removeEventListener("scroll", onScroll, { capture: true });
       return;
     }
+    // 패널 안(후보 목록 등) 스크롤은 축소로 치지 않는다. 안 그러면 목록을 스크롤하려 할 때마다 접혀 후보를 볼 수 없다
+    if (e.composedPath ? e.composedPath().includes(panel) : e.target === panel) return;
     // 모든 화면에서 스크롤하면 축소 패널로 변경
     // 스크롤로는 닫지 않는다. ✕를 누를 때까지 축소만 된다.
     if (!panel._r && imgShown) miniPct.textContent = "이미지";
@@ -891,31 +1043,50 @@
   };
 
   // ================= 다운로드 (원본 로직) =================
+  const retryAfterMs = (v) => { // 429·503이 알려준 대기 시간을 존중하되 확정 상한 15초 안에서만
+    if (!v) return 0;
+    const secs = Number(v);
+    // 거대한 초 값은 1000을 곱하면 Infinity가 돼 대기가 0으로 사라진다. 상한으로 먼저 자른다
+    const ms = secs === Infinity ? 15000 : Number.isFinite(secs) ? Math.min(secs, 15) * 1000 : Date.parse(v) - Date.now(); // 초 숫자 또는 HTTP 날짜
+    return Number.isFinite(ms) ? Math.max(0, Math.min(ms, 15000)) : 0;
+  };
   async function fetchRetry(url, ctrl, handler, attempt = 0, range) {
-    const timeout = AbortSignal.timeout ? AbortSignal.timeout(20000) : null; // 구형 브라우저는 타임아웃 없이 진행
+    // 타임아웃은 응답 헤더까지만: 본문 전송까지 20초로 묶으면 느린 서버의 큰 FILE·세그먼트는
+    // 몇 번 재시도해도 끝까지 못 받고 계속 처음부터 다시 시작한다
+    const tCtrl = AbortSignal.any ? new AbortController() : null; // 구형 브라우저는 타임아웃 없이 진행
+    let timedOut = false, retryAfter = 0;
+    const timer = tCtrl ? setTimeout(() => { timedOut = true; tCtrl.abort(); }, 20000) : null;
     try {
       const res = await fetch(url, {
-        signal: timeout && AbortSignal.any ? AbortSignal.any([ctrl.signal, timeout]) : ctrl.signal,
+        signal: tCtrl ? AbortSignal.any([ctrl.signal, tCtrl.signal]) : ctrl.signal,
         // 재시도마다 요청 형태를 바꿔 CORS/Referer 차단을 우회 시도
         credentials: attempt === 1 ? "omit" : undefined,
         referrerPolicy: attempt === 1 ? "no-referrer" : undefined,
         headers: range && attempt < 2 ? { Range: "bytes=" + range.join("-") } : undefined,
       });
-      if (!res.ok) { try { res.body?.cancel(); } catch {} fail(res.status); }
+      clearTimeout(timer); // 헤더가 왔으면 본문은 걸리는 만큼 받는다
+      if (!res.ok) { retryAfter = retryAfterMs(res.headers.get("retry-after")); try { res.body?.cancel(); } catch {} fail(res.status); }
       return await handler(res);
     } catch (err) {
+      clearTimeout(timer);
       if (ctrl.signal.aborted) fail("stop");
       // 연결이 끊겨도 웬만하면 중지하지 않는다: 타임아웃·네트워크 오류·429·5xx는
       // 간격을 늘려가며 최대 8번까지 재시도 (403·404 같은 확정 오류는 바로 실패)
-      const retryable = timeout?.aborted || err.name === "TypeError" ||
+      // Range를 거부하는 서버(416)는 범위 없이 다시 받으면 되는 경우가 많다. 범위 헤더는
+      // attempt 2부터 빠지므로 그때까지만 재시도하고, 연결 문제가 아니니 대기도 안내도 없이 바로 넘긴다
+      const rangeRetry = range && attempt < 2 && err.message === "416";
+      const retryable = timedOut || err.name === "TypeError" || rangeRetry ||
         /^(408|429|5\d\d)$/.test(err.message || "");
       if (retryable && attempt < 8) {
-        if (!panel._paused) setStatus(`연결 재시도 중 (${attempt + 1}/8)`, lastFrac);
-        await sleep(Math.min(1000 * 2 ** attempt, 15000));
+        if (!panel._paused && !rangeRetry) setStatus(`연결 재시도 중 (${attempt + 1}/8)`, lastFrac);
+        // 대기를 잘게 나눠 취소가 최대 15초 늦게 먹지 않게 (간격·8번 재시도는 그대로)
+        const waitMs = rangeRetry ? 0 : Math.max(Math.min(1000 * 2 ** attempt, 15000), retryAfter); // 서버가 더 기다리라고 하면 그만큼 (최대 15초)
+        for (let waited = 0; waited < waitMs && !ctrl.signal.aborted; waited += 200)
+          await sleep(Math.min(200, waitMs - waited));
         if (ctrl.signal.aborted) fail("stop");
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
       }
-      fail(timeout?.aborted ? "time" : err.name === "TypeError" ? "CORS" : err.message);
+      fail(timedOut ? "time" : err.name === "TypeError" ? "CORS" : err.message);
     }
   }
   const fetchBuf = (url, ctrl, range, onBytes) =>
@@ -926,67 +1097,154 @@
       return out;
     }, 0, range);
   const attr = (line, name) => {
-    const m = RegExp(name + '="([^"]+)"|' + name + "=([^,]+)").exec(line);
-    return m ? m[1] || m[2] : null;
+    // 속성 목록을 따옴표 안까지 존중하며 읽는다. 정규식으로 찾으면 NAME="English,TYPE=SUBTITLES"처럼
+    // 따옴표 값 안에 든 ,TYPE= 패턴이 진짜 TYPE을 가로채 엉뚱한 트랙을 고른다.
+    // 이름은 통째로 비교해 AVERAGE-BANDWIDTH를 BANDWIDTH로 오인하지 않고, 소문자 이름(bandwidth=)도 받는다.
+    // URI=""처럼 빈 따옴표 값은 빈 값으로 읽어야 URI 없음 검사가 동작한다
+    let s = line.slice(line.indexOf(":") + 1);
+    while (s) {
+      s = s.replace(/^[\s,]+/, "");
+      const eq = s.indexOf("=");
+      if (eq < 0) break;
+      if (s.slice(0, eq).includes(",")) { s = s.slice(s.indexOf(",") + 1); continue; } // = 없는 항목이 다음 속성을 삼키지 않게
+      const key = s.slice(0, eq).trim().toUpperCase();
+      s = s.slice(eq + 1).replace(/^\s+/, "");
+      let val;
+      if (s.startsWith('"')) {
+        const end = s.indexOf('"', 1);
+        val = end < 0 ? s.slice(1) : s.slice(1, end);
+        s = end < 0 ? "" : s.slice(end + 1);
+      } else {
+        const end = s.indexOf(",");
+        val = end < 0 ? s : s.slice(0, end);
+        s = end < 0 ? "" : s.slice(end + 1);
+      }
+      if (key === name) return val.trim();
+    }
+    return null;
   };
   const parseRange = (v, prevEnd) => {
-    const [len, off] = v.split("@").map(Number);
-    const start = off || prevEnd || 0;
+    // 길이가 숫자가 아니면 범위 끝이 NaN이 돼 깨진 Range 헤더를 보낸다. 유효한 양의 정수
+    // 길이·오프셋일 때만 범위를 쓰고, 아니면 범위 없이 전체를 받게 null을 돌려준다
+    const [lenS, offS] = String(v).trim().split("@");
+    if (!/^\d+$/.test(lenS) || (offS != null && !/^\d+$/.test(offS))) return null;
+    const len = +lenS;
+    if (!Number.isSafeInteger(len) || len <= 0) return null;
+    const start = offS != null ? +offS : prevEnd || 0; // 명시적 @0을 오프셋 없음으로 오인해 이전 끝에서 이어받지 않게
+    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(start + len - 1)) return null; // 거대한 오프셋은 Infinity가 돼 깨진 Range 헤더를 보낸다
     return [start, start + len - 1];
   };
 
-  async function parsePlaylist(url, ctrl, depth = 0) {
+  async function parsePlaylist(url, ctrl, depth = 0, parentVars = {}) {
     const text = await fetchRetry(url, ctrl, (res) => res.text());
     if (!text.includes("EXTM3U")) fail("bad");
     const lines = text.split(/\s*\n\s*/).filter(Boolean);
     const is = (line, tag) => line.startsWith("#EXT-X-" + tag);
+    // EXT-X-DEFINE 변수({$이름})를 URI에 치환하지 않으면 글자 그대로 요청해 404가 난다.
+    // 마스터에서 정의한 변수는 변형 플레이리스트가 IMPORT로 가져오고, QUERYPARAM은 주소 쿼리에서 읽는다
+    const vars = Object.create(null); // 변수 이름이 toString·constructor·__proto__면 일반 객체에선 상속 속성과 겹쳐 정의가 빠지고 치환값이 함수 문자열이 된다
+    for (const line of lines) {
+      if (!is(line, "DEFINE:")) continue;
+      const name = attr(line, "NAME"), imp = attr(line, "IMPORT"), qp = attr(line, "QUERYPARAM");
+      if (name && !(name in vars)) vars[name] = attr(line, "VALUE") || "";
+      else if (imp && Object.hasOwn(parentVars, imp) && !(imp in vars)) vars[imp] = parentVars[imp]; // 기본값 {}의 상속 속성(toString 등)을 부모 변수로 오인하지 않게
+      else if (qp && !(qp in vars)) {
+        try { vars[qp] = new URL(url).searchParams.get(qp) || ""; } catch { vars[qp] = ""; }
+      }
+    }
+    const sub = (v) => v == null ? v :
+      v.replace(/\{\$([\w-]+)\}/g, (m, n) => n in vars ? vars[n] : m); // 모르는 변수는 그대로 둠
     if (text.includes("#EXT-X-STREAM-INF")) {
       if (depth > 3) fail("bad");
-      let audioUrl = null, subUrl = null;
+      const media = [];
       for (const line of lines) {
-        if (is(line, "MEDIA:") && attr(line, "TYPE") === "AUDIO" && attr(line, "URI"))
-          audioUrl = abs(attr(line, "URI"), url);
-        if (is(line, "MEDIA:") && attr(line, "TYPE") === "SUBTITLES" && attr(line, "URI") && !subUrl)
-          subUrl = abs(attr(line, "URI"), url);
+        if (!is(line, "MEDIA:") || !attr(line, "URI")) continue;
+        // TYPE·DEFAULT는 열거형이라 대소문자를 가리지 않는다 (URI·GROUP-ID 같은 값은 그대로 둠)
+        media.push({ type: (attr(line, "TYPE") || "").toUpperCase(), group: attr(line, "GROUP-ID"),
+          uri: abs(sub(attr(line, "URI")), url), def: (attr(line, "DEFAULT") || "").toUpperCase() === "YES" });
       }
-      let best = null, bestBw = -1;
+      // 변형이 AUDIO/SUBTITLES 그룹을 지정하면 그 그룹 안에서만 고른다. 그룹을 무시하면
+      // 다국어 오디오가 여러 그룹일 때 엉뚱한 언어 트랙을 받을 수 있다. 그룹 지정이 없으면
+      // 기존대로 전체에서, 지정했는데 맞는 그룹이 없으면 GROUP-ID를 생략한 비표준 항목만 폴백
+      const pickMedia = (type, group) => {
+        const all = media.filter((m) => m.type === type);
+        let pool = group ? all.filter((m) => m.group === group) : all;
+        if (group && !pool.length) pool = all.filter((m) => !m.group);
+        const hit = pool.find((m) => m.def) || pool[0]; // DEFAULT=YES 우선, 없으면 첫 번째
+        return hit ? hit.uri : null;
+      };
+      let best = null, bestBw = -1, bestArea = -1, bestAudioGroup = null, bestSubGroup = null;
       lines.forEach((line, idx) => {
         if (!is(line, "STREAM-INF")) return;
-        const bw = +attr(line, "BANDWIDTH") || 0;
-        const next = lines[idx + 1];
-        if (next && !next.startsWith("#") && bw > bestBw) {
+        const bwRaw = +attr(line, "BANDWIDTH");
+        const bw = Number.isFinite(bwRaw) && bwRaw > 0 ? bwRaw : 0; // 음수 BANDWIDTH면 유일한 변형도 bestBw(-1)를 못 넘어 통째로 빠진다
+        const res = (attr(line, "RESOLUTION") || "").match(/(\d+)x(\d+)/i); // 1920X1080처럼 대문자 X인 인코더도
+        const areaRaw = res ? +res[1] * +res[2] : 0; // BANDWIDTH 없거나 동률이면 해상도 면적으로 최고 화질 판정
+        const area = Number.isFinite(areaRaw) ? areaRaw : 0; // 거대한 해상도는 Infinity 면적이 돼 이후 변형과 비교가 깨진다 (DASH areaOf와 같은 기준)
+        // STREAM-INF와 주소 사이에 주석 줄(#로 시작하되 #EXT가 아닌 줄)이 끼면 그 변형이 통째로
+        // 빠졌다. 주석만 건너뛰고, 다른 #EXT 태그가 오면 주소 없는 변형으로 보고 멈춘다
+        let next = null;
+        for (let j = idx + 1; j < lines.length; j++) {
+          if (!lines[j].startsWith("#")) { next = lines[j]; break; }
+          if (lines[j].startsWith("#EXT")) break;
+        }
+        if (next && (bw > bestBw || (bw === bestBw && area > bestArea))) {
           bestBw = bw;
-          best = abs(next, url);
+          bestArea = area;
+          best = abs(sub(next), url);
+          bestAudioGroup = attr(line, "AUDIO");
+          bestSubGroup = attr(line, "SUBTITLES");
         }
       });
       if (!best) fail("no");
-      const v = await parsePlaylist(best, ctrl, depth + 1);
+      const audioUrl = pickMedia("AUDIO", bestAudioGroup);
+      const subUrl = pickMedia("SUBTITLES", bestSubGroup);
+      const v = await parsePlaylist(best, ctrl, depth + 1, vars);
       if (audioUrl && !v.audio) {
-        try { v.audio = (await parsePlaylist(audioUrl, ctrl, depth + 1)).segs; } catch {}
+        try { v.audio = (await parsePlaylist(audioUrl, ctrl, depth + 1, vars)).segs; } catch {}
       }
       if (subUrl && !v.subs) {
-        try { v.subs = (await parsePlaylist(subUrl, ctrl, depth + 1)).segs; } catch {}
+        try { v.subs = (await parsePlaylist(subUrl, ctrl, depth + 1, vars)).segs; } catch {}
       }
       return v;
     }
-    let keyUrl = null, keyIv = null, mapUrl = null, mapRange = null, seq = 0;
-    let segRange = null, prevEnd = 0;
+    let keyUrl = null, keyIv = null, keyBad = false, mapUrl = null, mapRange = null, seq = 0;
+    let segRangeRaw = null, prevEnd = 0, prevUri = null;
     const segs = [];
     for (const line of lines) {
       if (!line.startsWith("#")) {
-        segs.push({ u: abs(line, url), k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: segRange });
-        if (segRange) prevEnd = segRange[1] + 1;
-        segRange = null;
-      } else if (is(line, "MEDIA-SEQUENCE:")) seq = +line.split(":")[1] || 0;
-      else if (line.startsWith("#EXT-X-BYTERANGE:")) segRange = parseRange(line.split(":")[1], prevEnd);
+        if (keyBad) fail("enc"); // FairPlay 등 KEYFORMAT이 identity가 아닌 키는 원본 키가 아니라 복호화에 쓸 수 없음
+        const uri = abs(sub(line), url);
+        // BYTERANGE 오프셋 생략은 같은 파일의 이전 구간 바로 뒤를 뜻한다.
+        // 파일이 바뀌었는데 이전 파일 끝에서 이어받으면 엉뚱한 구간을 받는다
+        const range = segRangeRaw ? parseRange(segRangeRaw, uri === prevUri ? prevEnd : 0) : null;
+        segs.push({ u: uri, k: keyUrl, v: keyIv, n: seq + segs.length, m: mapUrl, mr: mapRange, r: range });
+        prevUri = uri;
+        prevEnd = range ? range[1] + 1 : 0;
+        segRangeRaw = null;
+      } else if (is(line, "MEDIA-SEQUENCE:")) {
+        const seqRaw = +line.split(":")[1];
+        seq = Number.isSafeInteger(seqRaw) && seqRaw >= 0 ? seqRaw : 0; // 음수·소수면 IV 파생이 깨져 복호화가 실패한다
+      }
+      else if (line.startsWith("#EXT-X-BYTERANGE:")) segRangeRaw = line.split(":")[1]; // 오프셋 계산은 다음 줄 URI를 본 뒤에
       else if (is(line, "MAP:")) {
-        mapUrl = abs(attr(line, "URI"), url);
+        // URI 없는 MAP을 abs(null)로 바꾸면 "null"이라는 상대 주소를 받아오려다 전체가 실패한다
+        if (!attr(line, "URI")) continue;
+        mapUrl = abs(sub(attr(line, "URI")), url);
         const br = attr(line, "BYTERANGE");
         mapRange = br ? parseRange(br, 0) : null;
       } else if (is(line, "KEY:")) {
-        const method = attr(line, "METHOD");
-        if (method === "NONE") { keyUrl = keyIv = null; }
-        else if (method === "AES-128") { keyUrl = abs(attr(line, "URI"), url); keyIv = attr(line, "IV"); }
+        const method = (attr(line, "METHOD") || "").toUpperCase(); // 열거형이라 aes-128·none도 인식
+        const keyFormat = attr(line, "KEYFORMAT");
+        if (method === "NONE") { keyUrl = keyIv = null; keyBad = false; }
+        // 같은 구간에 identity 키와 FairPlay 키를 함께 적는 플레이리스트도 있어, 비-identity는
+        // 바로 실패하지 않고 표시만 해둔다. 뒤이어 identity 키가 오면 그걸 쓰고, 세그먼트가
+        // 먼저 오면 그때 enc로 실패한다 (엉뚱한 키로 복호화해 손상 파일을 저장하지 않게)
+        else if (keyFormat && keyFormat !== "identity") { keyUrl = keyIv = null; keyBad = true; }
+        else if (method === "AES-128") {
+          if (!attr(line, "URI")) fail("enc"); // 키 주소가 없으면 "null"을 키로 받아 복호화가 깨진다
+          keyUrl = abs(sub(attr(line, "URI")), url); keyIv = attr(line, "IV"); keyBad = false;
+        }
         else fail("enc"); // SAMPLE-AES 등 미지원 암호화 — 원문 대신 사람 말로 표시
       }
     }
@@ -1006,46 +1264,88 @@
       return b ? abs(b.textContent.trim(), parentBase) : parentBase;
     };
     const mpdBase = baseOf(xml.documentElement, url);
-    const dur = (() => {
-      const m = (xml.documentElement.getAttribute("mediaPresentationDuration") || "")
-        .match(/PT(?:(\d+)H)?(?:(\d+)M)?([\d.]+)S/);
-      return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + +m[3] : 0;
-    })();
-    const buildSegs = (adapt, adaptBase) => {
+    const parseDur = (v) => {
+      // PT30M·PT1H처럼 초가 없거나 일·주 단위, PT1.5M처럼 소수 단위여도 길이를 읽게
+      // (못 읽으면 0이 돼 SegmentTemplate 세그먼트 수를 못 셈). 연·월은 길이가 일정하지 않아 제외
+      const num = "(\\d+(?:\\.\\d*)?|\\.\\d+)"; // 1.2.3 같은 값은 숫자가 아니라 NaN 길이가 된다
+      const m = (v || "").match(new RegExp(`^P(?:${num}W)?(?:${num}D)?(?:T(?:${num}H)?(?:${num}M)?(?:${num}S)?)?$`));
+      const total = m ? (+m[1] || 0) * 604800 + (+m[2] || 0) * 86400 + (+m[3] || 0) * 3600 + (+m[4] || 0) * 60 + (+m[5] || 0) : 0;
+      return Number.isFinite(total) ? total : 0; // 거대한 길이는 Infinity가 돼 세그먼트 루프가 끝나지 않는다
+    };
+    const dur = parseDur(xml.documentElement.getAttribute("mediaPresentationDuration"));
+    const buildSegs = (adapt, adaptBase, period) => {
       const reps = [...adapt.children].filter((c) => c.tagName === "Representation");
       if (!reps.length) return null;
-      const rep = reps.sort((a, b) =>
-        (+b.getAttribute("bandwidth") || 0) - (+a.getAttribute("bandwidth") || 0))[0];
+      // BANDWIDTH가 없거나 동률이면 해상도 면적으로 판정 (HLS 변형 선택과 같은 기준).
+      // width/height는 Representation이 아니라 AdaptationSet에만 있는 MPD도 있어 둘 다 본다
+      const areaOf = (r) => { // 음수 너비·높이가 곱해지면 양수 면적이 돼 엉뚱한 Representation이 최고 화질로 뽑힌다
+        const w = +r.getAttribute("width") || +adapt.getAttribute("width") || 0;
+        const h = +r.getAttribute("height") || +adapt.getAttribute("height") || 0;
+        const area = w > 0 && h > 0 ? w * h : 0;
+        return Number.isFinite(area) ? area : 0; // 거대한 너비·높이는 Infinity 면적이 돼 비교가 NaN으로 깨진다
+      };
+      const bwOf = (r) => { // 음수·Infinity bandwidth는 정렬 비교를 NaN으로 만들어 엉뚱한 Representation을 뽑는다
+        const bw = +r.getAttribute("bandwidth");
+        return Number.isFinite(bw) && bw > 0 ? bw : 0;
+      };
+      const rep = reps.sort((a, b) => (bwOf(b) - bwOf(a)) || (areaOf(b) - areaOf(a)))[0];
       const repBase = baseOf(rep, adaptBase);
-      const tmpl = [...rep.children, ...adapt.children].find((c) => c.tagName === "SegmentTemplate");
-      const list = [...rep.children, ...adapt.children].find((c) => c.tagName === "SegmentList");
-      const fill = (pattern, num, time) => pattern
-        .replace(/\$RepresentationID\$/g, rep.getAttribute("id") || "")
-        .replace(/\$Bandwidth\$/g, rep.getAttribute("bandwidth") || "")
-        .replace(/\$Number(?:%0(\d+)d)?\$/g, (_, w) => String(num).padStart(+w || 0, "0"))
-        .replace(/\$Time\$/g, String(time))
-        .replace(/\$\$/g, "$");
+      // SegmentTemplate/List는 Period 자식으로만 있을 수도 있다 (없으면 단일 파일로 오인해 엉뚱한 주소를 받음)
+      const tmpls = [rep, adapt, period]
+        .map((n) => [...n.children].find((c) => c.tagName === "SegmentTemplate")).filter(Boolean);
+      const tAttr = (name) => { // 하위 요소가 일부 속성만 덮어써도 상위 속성이 빠지지 않게 속성별로 상속
+        for (const t of tmpls) if (t.hasAttribute(name)) return t.getAttribute(name);
+        return null;
+      };
+      const list = [...rep.children, ...adapt.children, ...period.children]
+        .find((c) => c.tagName === "SegmentList");
+      // %0Nd 자리 채움은 Number만이 아니라 Time·Bandwidth에도 붙을 수 있고, $$는 이스케이프된 $다.
+      // 한 번에 치환해야 "$$Number$"의 안쪽이나 RepresentationID 값 안의 $Number$가
+      // 자리표시자로 다시 치환되지 않는다. 자리 채움 폭은 20으로 제한: %0999999999d면
+      // padStart가 RangeError로 전체가 실패한다. Bandwidth는 숫자로 정규화해 공백·소수
+      // 표기가 주소에 들어가지 않게, Time은 정수 단위로(duration/timescale 부동소수점 오차 방지)
+      const fill = (pattern, num, time) => pattern.replace(
+        /\$\$|\$RepresentationID\$|\$(Bandwidth|Number|Time)(?:%0(\d+)d)?\$/g,
+        (m, name, w) => m === "$$" ? "$"
+          : name == null ? rep.getAttribute("id") || ""
+          : String(name === "Bandwidth" ? bwOf(rep) || "" : name === "Number" ? num : Math.round(time))
+              .padStart(Math.min(+w || 0, 20), "0"));
       const segs = [];
-      if (tmpl) {
-        const init = tmpl.getAttribute("initialization");
-        const media = tmpl.getAttribute("media");
+      if (tmpls.length) {
+        const init = tAttr("initialization");
+        const media = tAttr("media");
         if (!media) return null;
-        const timescale = +tmpl.getAttribute("timescale") || 1;
-        const startNumber = +tmpl.getAttribute("startNumber") || 1;
-        const timeline = [...tmpl.children].find((c) => c.tagName === "SegmentTimeline");
+        const timescaleRaw = +tAttr("timescale");
+        const timescale = Number.isFinite(timescaleRaw) && timescaleRaw > 0 ? timescaleRaw : 1; // 음수 timescale이면 세그먼트 수가 음수가 돼 전부 빠진다
+        const startAttr = tAttr("startNumber");
+        const startRaw = startAttr == null ? 1 : +startAttr;
+        const startNumber = Number.isSafeInteger(startRaw) && startRaw >= 0 ? startRaw : 1; // 명시적 0은 유지, 문자·음수·소수는 $Number$에 그대로 들어가 404가 난다
+        const timeline = tmpls.flatMap((t) => [...t.children])
+          .find((c) => c.tagName === "SegmentTimeline");
         const times = [];
         if (timeline) {
           let t = 0;
           for (const seg of timeline.children) {
-            if (seg.getAttribute("t")) t = +seg.getAttribute("t");
+            const tRaw = seg.getAttribute("t") ? +seg.getAttribute("t") : NaN;
+            if (Number.isFinite(tRaw) && tRaw >= 0) t = tRaw; // 문자 t면 이후 $Time$이 전부 NaN 주소가 된다
             const d = +seg.getAttribute("d");
-            const r = +seg.getAttribute("r") || 0;
-            for (let i = 0; i <= r && times.length < 20000; i++) { times.push(t); t += d; }
+            if (!Number.isFinite(d) || d <= 0) continue; // d가 없거나 0·음수면 같은 세그먼트를 중복으로 받는다
+            const rRaw = +seg.getAttribute("r");
+            const r = rRaw > 0 ? Math.floor(rRaw) : rRaw === -1 ? -1 : 0; // -2 같은 잘못된 음수면 세그먼트가 통째로 빠진다 (-1은 기존대로 둠)
+            for (let i = 0; i <= r && times.length < 20000; i++) {
+              if (!Number.isFinite(t)) break; // 거대한 d를 더하면 t가 Infinity가 돼 $Time$ 주소가 깨진다
+              times.push(t); t += d;
+            }
           }
         } else {
-          const segDur = (+tmpl.getAttribute("duration") || 0) / timescale;
-          if (!segDur || !dur) return null;
-          for (let i = 0; i < Math.ceil(dur / segDur); i++) times.push(i * segDur * timescale);
+          const segDurRaw = +tAttr("duration");
+          const segDur = Number.isFinite(segDurRaw) && segDurRaw > 0 ? segDurRaw / timescale : 0; // 음수·Infinity duration이면 세그먼트가 비거나 루프가 끝나지 않는다
+          const totalDur = parseDur(period.getAttribute("duration")) || dur; // MPD 전체 길이가 없으면 Period 길이로 세그먼트 수를 셈
+          if (!Number.isFinite(segDurRaw) || segDurRaw <= 0 || !totalDur) return null; // duration 자체가 잘못됐으면 기존대로 제외
+          // segDur가 0으로 언더플로하거나 Infinity로 넘치면 세그먼트가 통째로 빠졌다.
+          // $Time$은 timescale 단위라 i*duration이 정확하고, 개수는 최소 1개·상한 20000으로 묶는다
+          const count = Math.max(1, Math.min(Math.ceil(totalDur / segDur) || 1, 20000));
+          for (let i = 0; i < count && Number.isFinite(i * segDurRaw); i++) times.push(i * segDurRaw); // 거대한 duration이면 $Time$이 Infinity가 되지 않게
         }
         times.forEach((t, i) => segs.push({
           u: abs(fill(media, startNumber + i, t), repBase),
@@ -1053,12 +1353,21 @@
           mr: null, k: null, v: null, n: i, r: null,
         }));
       } else if (list) {
+        // mediaRange/range를 무시하면 범위 지정된 단일 파일을 세그먼트마다 전체로 중복 다운로드한다.
+        // 서버가 Range를 무시해 200으로 전체를 줘도 fetchBuf가 범위를 잘라내므로 중복 적재는 없다
+        const byteRange = (v) => {
+          const m = (v || "").match(/^(\d+)-(\d+)$/);
+          return m && Number.isSafeInteger(+m[1]) && Number.isSafeInteger(+m[2]) && +m[2] >= +m[1] ? [+m[1], +m[2]] : null; // 거대한 범위는 Infinity Range 헤더가 된다
+        };
         const initEl = [...list.children].find((c) => c.tagName === "Initialization");
-        const init = initEl ? abs(initEl.getAttribute("sourceURL"), repBase) : null;
-        [...list.children].filter((c) => c.tagName === "SegmentURL")
+        const initSrc = initEl && initEl.getAttribute("sourceURL");
+        const init = initSrc ? abs(initSrc, repBase) : null;
+        const initRange = init ? byteRange(initEl.getAttribute("range")) : null;
+        [...list.children].filter((c) => c.tagName === "SegmentURL" && c.getAttribute("media"))
           .forEach((seg, i) => segs.push({
             u: abs(seg.getAttribute("media"), repBase),
-            m: init, mr: null, k: null, v: null, n: i, r: null,
+            m: init, mr: initRange, k: null, v: null, n: i,
+            r: byteRange(seg.getAttribute("mediaRange")),
           }));
       } else {
         // 세그먼트 없는 단일 파일 Representation
@@ -1071,12 +1380,16 @@
       const periodBase = baseOf(period, mpdBase);
       for (const adapt of period.children) {
         if (adapt.tagName !== "AdaptationSet") continue;
-        const mime = adapt.getAttribute("mimeType") || adapt.getAttribute("contentType") || "";
-        const segs = buildSegs(adapt, baseOf(adapt, periodBase));
+        // mimeType이 AdaptationSet이 아니라 Representation에만 있는 MPD도 많아 둘 다 봄 (없으면 오디오가 동영상으로 오인될 수 있음)
+        const mime = (adapt.getAttribute("mimeType") || adapt.getAttribute("contentType") ||
+          [...adapt.children].find((c) => c.tagName === "Representation")?.getAttribute("mimeType") || "").toLowerCase();
+        const segs = buildSegs(adapt, baseOf(adapt, periodBase), period);
         if (!segs) continue;
         if (/audio/.test(mime) && !audio) audio = segs;
         else if (/video/.test(mime) && !video) video = segs;
-        else if (!video) video = segs;
+        // 자막·썸네일 AdaptationSet이 먼저 나오면 동영상 자리를 차지해 진짜 동영상이 무시된다.
+        // 종류를 모르는 경우만 기존대로 동영상으로 폴백
+        else if (!video && !/text|image|ttml|subrip/.test(mime)) video = segs;
       }
       if (video) break;
     }
@@ -1167,7 +1480,9 @@
           if (seg.k) {
             if (!globalThis.crypto?.subtle) fail("insecure"); // http 페이지에선 복호화 API가 없음
             const iv = new Uint8Array(16);
-            (seg.v ? seg.v.replace(/^0x/i, "") : seg.n.toString(16))
+            // IV가 16진수가 아니면 parseInt가 NaN이 돼 Uint8Array에 0으로 들어가 조용히 틀린 IV로 복호화를 시도한다.
+            // 그런 IV는 없는 것으로 보고 표준대로 미디어 시퀀스 번호를 IV로 쓴다
+            ((seg.v && /^[0-9a-f]+$/i.test(seg.v.replace(/^0x/i, "")) ? seg.v.replace(/^0x/i, "") : seg.n.toString(16)))
               .padStart(32, "0").slice(-32).match(/../g)
               .forEach((h, i) => (iv[i] = parseInt(h, 16)));
             try { buf = await crypto.subtle.decrypt(
@@ -1192,8 +1507,10 @@
     if (ctrl.signal.aborted) { if (cacheKey) resumeCache.set(cacheKey, parts); fail("stop"); }
     if (cacheKey) resumeCache.delete(cacheKey);
     const first = segs[0];
-    const ext = /\.vtt/i.test(first.u) ? ".vtt"
-      : "." + (first.m || /\.(m4s|mp4)/i.test(first.u) ? "mp4" : "ts");
+    // 오디오(aac·mp3·m4a)·자막(webvtt 포함) 세그먼트를 .ts로 저장하면 플레이어가 못 여는 파일이 된다
+    const extM = first.u.split(/[?#]/)[0].match(/\.(webvtt|vtt|aac|mp3|m4a)$/i); // 쿼리 값의 .aac 등을 확장자로 오인하지 않게 경로만 봄
+    const ext = extM ? "." + (extM[1].toLowerCase() === "webvtt" ? "vtt" : extM[1].toLowerCase())
+      : "." + (first.m || /\.(m4s|mp4)$/i.test(first.u.split(/[?#]/)[0]) ? "mp4" : "ts"); // 쿼리 값의 .mp4를 확장자로 오인하면 ts가 mp4로 저장됨
     saveBlob(parts, ext, suffix);
   }
 
@@ -1211,14 +1528,16 @@
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
       setStatus(`${(bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s`, null);
     });
-    const ext = (candItem.u.match(/\.(mp4|webm|mov|m4v)(?:[?#]|$)/i) || [, "mp4"])[1];
-    saveBlob([buf], "." + ext.toLowerCase(), suffix);
+    const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
+    if (head.startsWith("<!doctype") || head.startsWith("<html")) fail("html"); // 오류 페이지를 영상 파일로 저장하고 완료로 표시하지 않게
+    saveBlob([buf], "." + fileExt(candItem.u), suffix);
   }
 
   primaryBtn.onclick = async (e) => {
-    if (panel._r || !list.length) return;
+    if (panel._r || panel._choosing || !list.length) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 다운로드가 겹침
     const already = [...selected].filter((i) => doneHist.has(histKey(list[i].u)));
     if (already.length) {
+      panel._choosing = true;
       const choice = await new Promise((resolve) => {
         const row = el("div", "display:flex;gap:8px;margin-top:10px;box-sizing:border-box");
         const mk = (label, val) => {
@@ -1229,11 +1548,12 @@
         row.append(mk("안 받은 것만", "new"), mk("전체 다운로드", "all"), mk("취소", "cancel"));
         card.insertBefore(row, actions);
       });
-      if (choice === "cancel") return;
+      panel._choosing = false;
+      if (choice === "cancel" || panel._r) return;
       if (choice === "new") already.forEach((i) => selected.delete(i));
       if (!selected.size && !selectedImgs.size) return;
     }
-    selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
+    saveImgs([...selectedImgs]); // 선택한 이미지도 후보와 같이 저장 (영상 시작을 막지 않게 병행, 이미지끼리는 순서대로)
     miniThumbs.replaceChildren();
     const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
     thumbUrls.slice(0, 8).forEach((u) => {
@@ -1256,6 +1576,7 @@
     pauseBtn.textContent = "일시정지";
     pauseBtn.setAttribute("aria-pressed", "false");
     rows.forEach((r) => { r.disabled = true; r.style.opacity = ".55"; }); // 비활성 상태가 보이게
+    selRow.disabled = imgBtn.disabled = true; selRow.style.opacity = imgBtn.style.opacity = ".55";
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
@@ -1355,7 +1676,10 @@
       if (items.length && failedIdx.length === items.length) throw results[failedIdx[0]].reason;
       try {
         // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
-        [...selected].forEach((i) => { const k = histKey(list[i].u); doneHist.delete(k); doneHist.add(k); });
+        items.forEach((item, n) => { // 부분 실패 시 실패한 항목까지 "받음"으로 기록하지 않음
+          if (!results[n] || results[n].status !== "fulfilled") return;
+          const k = histKey(item.u); doneHist.delete(k); doneHist.add(k);
+        });
         localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
       } catch {}
       setStatus("완료 · " + (savedBytes / 1048576).toFixed(1) + "MB", 1, true);
@@ -1391,9 +1715,10 @@
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
       controller = null;
-      primaryBtn.disabled = !selected.size;
-      primaryBtn.style.opacity = selected.size ? "1" : ".45";
-      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
+      primaryBtn.disabled = !selected.size && !selectedImgs.size; // 이미지만 선택한 경우도 다시 누를 수 있게
+      primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
+      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
+        !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
       // 숨겨지는 버튼에 포커스가 있으면 닫기 버튼으로 옮겨 포커스를 잃지 않게 (숨긴 뒤엔 activeElement가 초기화됨)
       const focusLost = miniFocused || root.activeElement === pauseBtn || root.activeElement === cancelBtn;
       miniFocused = false;
@@ -1403,6 +1728,7 @@
       closeBtn.style.display = "";
       if (focusLost) closeBtn.focus();
       rows.forEach((r) => { r.disabled = false; r.style.opacity = ""; });
+      selRow.disabled = imgBtn.disabled = false; selRow.style.opacity = imgBtn.style.opacity = "";
     }
   };
   if (list.length === 1 && !doneHist.has(histKey(list[0].u))) {
