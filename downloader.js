@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.45-dev";
+  const VER = "1.2.46-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -517,6 +517,7 @@
     const urls = new Set();
     const addUrl = (u) => {
       if (!u || u.startsWith("data:")) return;
+      if (/banner|ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return;
       try { urls.add(new URL(u, location.href).href); } catch {}
     };
     const srcsetBest = (ss) => { // srcset에서 가장 큰 후보
@@ -526,7 +527,14 @@
       return parts.length ? parts[0][0] : "";
     };
     doc.querySelectorAll("img").forEach((im) => {
-      if (im.naturalWidth && im.naturalWidth < 40) return; // 아이콘 제외
+      // 배너·광고·로고·아이콘 제외, 받을 만한 이미지만
+      const srcLow = (im.currentSrc || im.src || "").toLowerCase();
+      if (/banner|ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/.test(srcLow)) return;
+      if (im.naturalWidth && (im.naturalWidth < 200 || im.naturalHeight < 100)) return;
+      if (im.naturalWidth && im.naturalHeight) {
+        const ratio = im.naturalWidth / im.naturalHeight;
+        if (ratio > 4 || ratio < .2) return; // 배너 비율 제외
+      }
       addUrl(im.currentSrc || im.src);
       addUrl(srcsetBest(im.srcset));
       for (const a of ["data-src", "data-original", "data-lazy-src", "data-url"]) addUrl(im.getAttribute(a));
