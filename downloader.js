@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.9-dev";
+  const VER = "2.2.10-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1042,6 +1042,10 @@
   let vidLabel = ""; // 영상 몇 개 중 몇 번째인지
   const setStatus = (txt, frac, say) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
+    if (/남은/.test(txt)) { // 확대 패널도 축소 패널과 같은 순서: 남은 시간·속도·받은 양·영상 개수
+      const rank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[MG]B/.test(part) ? 2 : 4;
+      txt = txt.split(" · ").sort((a, b) => rank(a) - rank(b)).join(" · ");
+    }
     if (frac != null) lastFrac = frac;
     progEl.hidden = false;
     statusEl.textContent = txt;
@@ -1552,7 +1556,7 @@
         : "";
       const est = estTotal ? " / 약 " + fmtSize(estTotal) : "";
       setStatus(
-        `${done}/${tasks.length} · ${fmtSize(bytes)}${est} · ${fmtSpeed(speed)} · 동시${limit}${eta}`,
+        `${fmtSize(bytes)}${est} · ${fmtSpeed(speed)}${eta}`,
         estTotal ? Math.min(done >= tasks.length ? 1 : .99, bytes / estTotal) : done / tasks.length
       );
     };
