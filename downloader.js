@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.30-dev";
+  const VER = "1.2.31-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -345,7 +345,9 @@
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
   const thumbSrc = // 모든 행이 같은 썸네일이라 행마다 다시 찾지 않는다
     (videoEl && videoEl.poster) ||
-    (doc.querySelector('meta[property="og:image"]') || {}).content || "";
+    (doc.querySelector('meta[property="og:image"]') || {}).content ||
+    (doc.querySelector('meta[name="twitter:image"]') || {}).content ||
+    ((doc.querySelector("img") || {}).currentSrc || (doc.querySelector("img") || {}).src) || "";
   const refreshSelection = () => {
     rows.forEach((r, i) => {
       const on = selected.has(i);
@@ -422,7 +424,10 @@
       thumb.src = thumbSrc;
       b.append(check, thumb, meta);
     } else {
-      b.append(check, meta);
+      const ph = el("span",
+        `width:64px;height:36px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
+        "▶\uFE0E");
+      b.append(check, ph, meta);
     }
     b.onclick = () => {
       if (selected.has(idx)) selected.delete(idx); else selected.add(idx);
