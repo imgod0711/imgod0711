@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.0";
+  const VER = "2.0.1";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1381,7 +1381,7 @@
       };
       const msg = (err && err.message) || "";
       const safeMsg = msg.replace(/https?:\/\/\S+/gi, "[주소]").slice(0, 120); // 원문에 서명 URL·긴 내용이 있어도 패널에 그대로 노출하지 않음
-      setStatus(msg === "stop" ? "취소했어요"
+      setStatus(msg === "stop" && savedBytes ? "완료 · " + (savedBytes / 1048576).toFixed(1) + "MB" : msg === "stop" ? "취소했어요"
         : "실패: " + (ERRMSG[msg]
           || (/^\d{3}$/.test(msg) ? `서버가 요청을 처리하지 못했어요 (${msg})`
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
