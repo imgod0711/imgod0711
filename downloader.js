@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.1.6-dev";
+  const VER = "2.1.7-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -383,6 +383,7 @@
       selRow.style.background = all ? C.accent : C.accentBg; // 활성화/비활성화 구분
       selRow.style.color = all ? "#fff" : C.accent;
     }
+    if (!addImgBtn.hidden) syncAddImgBtn();
     if (!panel._r) { // 다운로드 중 이미지 선택이 버튼 문구를 덮지 않게
       primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
         !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
@@ -592,6 +593,19 @@
   const primaryBtn = el("button",
     `flex:1;width:100%;min-width:0;min-height:40px;border-radius:16px;border:0;cursor:pointer;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font:inherit;font-size:15px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
+  const queuedImgs = new Set(); // 다운로드 중 +로 추가한 이미지 (영상 끝나면 저장)
+  const addImgBtn = el("button",
+    `flex:none;width:52px;min-height:40px;border-radius:16px;border:0;cursor:pointer;background:${C.accentBg};color:${C.accent};font:inherit;font-size:15px;font-weight:700;box-sizing:border-box;padding:0`,
+    "+");
+  addImgBtn.hidden = true;
+  addImgBtn.setAttribute("aria-label", "선택한 이미지 다운로드에 추가");
+  const syncAddImgBtn = () => {
+    const pending = [...selectedImgs].filter((u) => !queuedImgs.has(u)).length;
+    addImgBtn.textContent = pending ? `+${pending}` : queuedImgs.size ? "✓" : "+";
+    addImgBtn.disabled = !pending;
+    addImgBtn.style.opacity = pending ? "1" : ".55";
+  };
+  addImgBtn.onclick = () => { selectedImgs.forEach((u) => queuedImgs.add(u)); syncAddImgBtn(); };
   const cancelBtn = el("button",
     `flex:1;min-height:40px;padding:0;border-radius:16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);border:0;cursor:pointer;background:${C.dangerBg};color:${C.danger};font:inherit;font-weight:600;box-sizing:border-box`,
     "취소");
@@ -643,6 +657,7 @@
   };
   imgBtn.onclick = () => {
     if (imgShown) return; // 다운로드 중에도 이미지 추출 가능 (저장은 영상 끝나고)
+    if (panel._r) { addImgBtn.hidden = false; syncAddImgBtn(); }
     imgShown = true;
     imgBtn.style.display = "none"; // 추출 후 버튼 숨김
     const urls = new Set();
@@ -714,6 +729,7 @@
         check.style.visibility = on ? "visible" : "hidden";
       });
       syncImgAllBtn();
+      if (!addImgBtn.hidden) syncAddImgBtn();
       if (!list.length) {
         primaryBtn.disabled = !selectedImgs.size;
         primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
@@ -804,7 +820,9 @@
     });
     if (!urls.size && !videoEl) setStatus("이미지를 찾지 못했어요", null, true);
   };
-  actions.append(primaryBtn, subRow);
+  const primaryRow = el("div", "display:flex;gap:8px;box-sizing:border-box");
+  primaryRow.append(primaryBtn, addImgBtn);
+  actions.append(primaryRow, subRow);
   card.append(imgBtn, actions);
 
   if (!list.length) {
@@ -1625,6 +1643,7 @@
       miniThumbs.append(im);
     });
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
+    queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u)); addImgBtn.hidden = !imgShown; if (imgShown) syncAddImgBtn();
     panel._r = true;
     if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
     primaryBtn.disabled = true;
@@ -1732,9 +1751,9 @@
           if (err && err.message === "stop") break;
         }
       }
-      if (selectedImgs.size && !controller.signal.aborted) { // 영상 끝나면 선택한 이미지 이어서 저장 (다운로드 중 고른 것 포함)
-        setStatus(`이미지 ${selectedImgs.size}개 저장 중…`, null, true);
-        await saveImgs([...selectedImgs]);
+      if (queuedImgs.size && !controller.signal.aborted) { // 영상 끝나면 추가한 이미지 이어서 저장
+        setStatus(`이미지 ${queuedImgs.size}개 저장 중…`, null, true);
+        await saveImgs([...queuedImgs]);
       }
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
@@ -1780,6 +1799,7 @@
     } finally {
       panel._cleanup?.();
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
+      addImgBtn.hidden = true;
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
       controller = null;
