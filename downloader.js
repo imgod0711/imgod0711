@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.44-dev";
+  const VER = "2.0.46-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -440,7 +440,9 @@
       if (c.type === "HLS") return head.includes("#EXTM3U");
       if (c.type === "DASH") return head.includes("<MPD"); // 오류 페이지가 mpd 후보로 표시되지 않게
       const low = head.trimStart().toLowerCase();
-      return !low.startsWith("<!doctype") && !low.startsWith("<html"); // FILE도 오류 페이지는 후보에서 제외
+      // mp4·webm·mov는 HTML·XML·JSON으로 시작할 수 없다. API가 JSON/XML 오류를 200으로
+      // 돌려주는 서버에선 그 오류 본문이 영상 후보로 표시됐다
+      return !/^(<!doctype|<html|<\?xml|[{[])/.test(low);
     } catch { return false; }
     })(); } finally { clearTimeout(timer); }
   };
@@ -599,7 +601,8 @@
       // 확장자는 URL보다 실제 응답 형식을 우선 (주소만 .jpg이고 내용은 png인 경우 방지)
       const ct = (r.headers.get("content-type") || "").toLowerCase();
       const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
-      if (ct.includes("text/html") || head.startsWith("<!doctype") || head.startsWith("<html")) throw 0; // 로그인·오류 페이지를 jpg로 저장하고 완료로 표시하지 않게 (새 탭으로 넘김)
+      // JSON 오류 본문도 jpg로 저장하지 않는다 (SVG의 <?xml·<svg는 정상 이미지라 제외하지 않음)
+      if (ct.includes("text/html") || ct.includes("application/json") || head.startsWith("<!doctype") || head.startsWith("<html") || head.startsWith("{") || head.startsWith("[")) throw 0; // 로그인·오류 페이지를 jpg로 저장하고 완료로 표시하지 않게 (새 탭으로 넘김)
       const extRaw = (ct.match(/image\/(svg\+xml|jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)/) ||
         u.match(/\.(svg|jpe?g|png|webp|gif|avif|bmp|tiff|heic|heif)(?:[?#&;]|$)/i) || [, "jpg"])[1].toLowerCase(); // bmp·tiff·heic를 jpg로 저장하면 열리지 않는 파일이 된다
       const ext = extRaw === "jpeg" ? "jpg" : extRaw.startsWith("svg") ? "svg" : extRaw; // SVG를 jpg로 저장해 열리지 않는 파일로 만들지 않게
@@ -808,7 +811,9 @@
           // 오류 뒤에도 onstop이 와서 부분 파일을 완료로 저장할 수 있다. 오류를 표시해두고
           // onstop에서 실패로 끝내며, 버튼 문구도 시작 상태로 되돌린다
           r.onerror = () => { recErr = true; };
+          const onEnded = () => { if (r.state === "recording") r.stop(); }; // 영상이 끝나면 멈춘 화면을 계속 녹화하지 않고 바로 저장
           r.onstop = () => {
+            videoEl.removeEventListener("ended", onEnded);
             if (rec === r) rec = null;
             primaryBtn.textContent = "재생 녹화 시작";
             if (recErr) { setStatus("실패 · 녹화 중 오류가 났어요 (DRM 영상일 수 있어요)", null, true); return; }
@@ -820,6 +825,7 @@
           };
           videoEl.play().catch(() => {});
           r.start(1000);
+          videoEl.addEventListener("ended", onEnded);
           primaryBtn.textContent = "녹화 중지하고 저장";
           setStatus("녹화 중… 끝나면 중지를 누르세요", null, true);
         } catch {
@@ -1091,10 +1097,38 @@
   }
   const fetchBuf = (url, ctrl, range, onBytes) =>
     fetchRetry(url, ctrl, async (res) => {
-      const buf = await res.arrayBuffer();
-      const out = range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf;
-      onBytes && onBytes(out.byteLength);
-      return out;
+      // 받는 양을 실시간으로 세서 첫 세그먼트가 끝날 때까지 "준비 중"으로 멈춰 보이지 않게 한다.
+      // 재시도하면 이미 센 양을 되돌려 이중으로 세지 않는다
+      let counted = 0;
+      const count = (n) => { if (onBytes && n) { counted += n; onBytes(n); } };
+      try {
+        if (!res.body?.getReader) {
+          const buf = await res.arrayBuffer();
+          const out = range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf;
+          count(out.byteLength);
+          return out;
+        }
+        const reader = res.body.getReader();
+        const chunks = [];
+        let pos = 0, total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          total += value.byteLength;
+          if (range && res.status === 200) // 범위 밖 바이트는 세지 않는다
+            count(Math.max(0, Math.min(pos + value.byteLength, range[1] + 1) - Math.max(pos, range[0])));
+          else count(value.byteLength);
+          pos += value.byteLength;
+        }
+        const buf = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { buf.set(c, off); off += c.byteLength; }
+        return (range && res.status === 200 ? buf.slice(range[0], range[1] + 1) : buf).buffer;
+      } catch (err) {
+        if (onBytes && counted) onBytes(-counted);
+        throw err;
+      }
     }, 0, range);
   const attr = (line, name) => {
     // 속성 목록을 따옴표 안까지 존중하며 읽는다. 정규식으로 찾으면 NAME="English,TYPE=SUBTITLES"처럼
@@ -1529,7 +1563,7 @@
       setStatus(`${(bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s`, null);
     });
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
-    if (head.startsWith("<!doctype") || head.startsWith("<html")) fail("html"); // 오류 페이지를 영상 파일로 저장하고 완료로 표시하지 않게
+    if (/^(<!doctype|<html|<\?xml|[{[])/.test(head)) fail("html"); // HTML·XML·JSON 오류 본문을 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
     saveBlob([buf], "." + fileExt(candItem.u), suffix);
   }
 
