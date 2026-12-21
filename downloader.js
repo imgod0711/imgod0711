@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.68-dev";
+  const VER = "1.2.69-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -415,7 +415,7 @@
     meta.append(
       el("b", wrap + ";font-size:15px;font-weight:600", fileName),
       el("small", wrap + `;font-size:13px;color:${C.sub}`,
-        `파일형식 ${ext.toUpperCase()}${resHint ? " · 해상도 " + resHint : ""}`),
+        `해상도 ${resHint || "확인 중"}`),
       el("small", wrap + `;font-size:13px;color:${C.sub}`,
         doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음")
     );
@@ -612,8 +612,20 @@
       thumb.loading = "lazy";
       thumb.onerror = () => b.remove(); // 진짜 이미지가 아니면 목록에서 제외
       thumb.src = u;
-      b.append(check, thumb, el("span", "flex:1;min-width:0;box-sizing:border-box",
-        `이미지 ${i + 1} (눌러서 선택, 다운로드와 같이 저장)`));
+      const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
+      const wrap = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
+      const iExt = (u.match(/\.(jpe?g|png|gif|webp|avif)/i)?.[1] || "jpg").replace("jpeg", "jpg");
+      const resEl = el("small", wrap + `;font-size:13px;color:${C.sub}`, "해상도 확인 중");
+      meta.append(
+        el("b", wrap + ";font-size:15px;font-weight:600",
+          ((location.hostname.replace(/^www\./, "") || "video") + "_" + title) + "_" + (i + 1) + "." + iExt),
+        resEl,
+        el("small", wrap + `;font-size:13px;color:${C.sub}`, "다운로드 안 받음")
+      );
+      thumb.addEventListener("load", () => {
+        if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
+      });
+      b.append(check, thumb, meta);
       b.onclick = () => {
         if (selectedImgs.has(u)) selectedImgs.delete(u); else selectedImgs.add(u);
         const on = selectedImgs.has(u);
