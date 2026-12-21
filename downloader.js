@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.41-dev";
+  const VER = "1.2.42-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -431,6 +431,21 @@
         thumb.replaceWith(ph);
       };
       thumb.src = thumbSrc;
+      if (c.type === "FILE") { // 후보별 실제 장면을 썸네일로
+        const v = doc.createElement("video");
+        v.muted = true; v.playsInline = true; v.preload = "metadata"; v.crossOrigin = "anonymous";
+        v.onloadeddata = () => { try { v.currentTime = Math.min(1, (v.duration || 2) / 2); } catch {} };
+        v.onseeked = () => {
+          try {
+            const cv = doc.createElement("canvas");
+            cv.width = 112; cv.height = 64;
+            cv.getContext("2d").drawImage(v, 0, 0, 112, 64);
+            thumb.src = cv.toDataURL("image/jpeg", .7);
+          } catch {}
+          v.removeAttribute("src"); v.load();
+        };
+        v.src = c.u;
+      }
       b.append(check, thumb, meta);
     } else {
       const ph = el("span",
