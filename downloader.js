@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.65-dev";
+  const VER = "1.2.66-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -573,7 +573,7 @@
     if (videoEl) addUrl(videoEl.poster);
     const imgUrls = [...urls].slice(0, 100);
     const imgRows = [];
-    const imgAllBtn = el("button", rowCss(false), "이미지 전체 선택");
+    const imgAllBtn = el("button", `display:block;width:100%;box-sizing:border-box;padding:12px;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;font-weight:600;text-align:center;color:${C.accent};background:${C.row}`, "이미지 전체 선택");
     imgAllBtn.onclick = () => {
       const all = imgUrls.every((u) => selectedImgs.has(u));
       imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
@@ -626,7 +626,7 @@
       listEl.append(b);
     });
     if (videoEl && videoEl.videoWidth) {
-      const b = el("button", rowCss(false), "현재 화면 저장");
+      const b = el("button", `display:block;width:100%;box-sizing:border-box;padding:12px;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;font-weight:600;text-align:center;color:${C.accent};background:${C.row}`, "현재 화면 저장");
       b.onclick = () => {
         try {
           const cv = doc.createElement("canvas");
