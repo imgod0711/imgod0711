@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.1.2-dev";
+  const VER = "2.1.6-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -293,7 +293,7 @@
     "font:15px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;" +
     `color:${C.text};background:linear-gradient(135deg,rgba(255,255,255,${dark ? ".14" : ".45"}),rgba(255,255,255,0) 42%),${C.bg};` +
     `-webkit-backdrop-filter:${panelBlur};backdrop-filter:${panelBlur};` +
-    `border:.5px solid ${C.border};border-radius:30px;padding:20px;position:relative;overflow:hidden;` +
+    `border:.5px solid ${C.border};border-radius:30px;padding:14px 16px;position:relative;overflow:hidden;` +
     `box-shadow:0 18px 50px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,${dark ? ".28" : ".65"}),inset 0 -1px 0 rgba(255,255,255,${dark ? ".08" : ".25"}),inset 1px 0 0 rgba(255,255,255,${dark ? ".10" : ".35"})`);
   // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
   card.className = "glass";
@@ -339,7 +339,7 @@
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:6px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
+    "margin:10px 0 4px;display:flex;flex-direction:column;gap:4px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
   listEl.setAttribute("role", "group"); // 다중 선택 체크박스 묶음 (radiogroup 아님)
   listEl.setAttribute("aria-label", "다운로드 목록");
   card.append(listEl);
@@ -358,7 +358,7 @@
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const rowCss = (on) =>
-    "position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:66px;flex:none;padding:6px 10px;border-radius:12px;font-size:13px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:96px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:60px;flex:none;padding:4px 10px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -383,13 +383,15 @@
       selRow.style.background = all ? C.accent : C.accentBg; // 활성화/비활성화 구분
       selRow.style.color = all ? "#fff" : C.accent;
     }
-    primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
-      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
-    primaryBtn.disabled = !selected.size && !selectedImgs.size;
-    primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
+    if (!panel._r) { // 다운로드 중 이미지 선택이 버튼 문구를 덮지 않게
+      primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` :
+        !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
+      primaryBtn.disabled = !selected.size && !selectedImgs.size;
+      primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
+    }
   };
   const selRow = el("button",
-    `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
+    `flex:1;min-height:28px;padding:0 10px;border-radius:14px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`,
     "전체 선택");
   selRow.onclick = () => {
     if (panel._r) return; // 받는 중 전체 선택이 바뀌면 완료 후 문구·기록이 어긋남
@@ -566,7 +568,7 @@
   });
   rows.forEach((r) => { r.style.display = "none"; }); // 확인 전에는 숨김
 
-  const progEl = el("div", "margin-top:14px;box-sizing:border-box");
+  const progEl = el("div", "margin-top:10px;box-sizing:border-box");
   progEl.hidden = true;
   const barTrack = el("div", `height:6px;border-radius:3px;background:${C.track};overflow:hidden;box-sizing:border-box`);
   barTrack.setAttribute("role", "progressbar"); // 스크린리더에도 진행률 노출 (시각 변화 없음)
@@ -586,7 +588,7 @@
   liveEl.setAttribute("aria-live", "polite");
   card.append(liveEl);
 
-  const actions = el("div", "display:flex;flex-direction:column;margin-top:20px;box-sizing:border-box");
+  const actions = el("div", "display:flex;flex-direction:column;margin-top:12px;box-sizing:border-box");
   const primaryBtn = el("button",
     `flex:1;width:100%;min-width:0;min-height:40px;border-radius:16px;border:0;cursor:pointer;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font:inherit;font-size:15px;font-weight:600;box-sizing:border-box;padding:0`,
     "다운로드");
@@ -640,7 +642,7 @@
     return res;
   };
   imgBtn.onclick = () => {
-    if (imgShown || panel._r) return; // 받는 중 추출하면 선택·버튼 문구가 다운로드 상태와 섞임
+    if (imgShown) return; // 다운로드 중에도 이미지 추출 가능 (저장은 영상 끝나고)
     imgShown = true;
     imgBtn.style.display = "none"; // 추출 후 버튼 숨김
     const urls = new Set();
@@ -694,7 +696,7 @@
     if (videoEl) addUrl(videoEl.poster);
     const imgUrls = [...urls]; // 전부 표시
     const imgRows = [];
-    const imgAllBtn = el("button", `flex:1;min-height:32px;padding:0 12px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
+    const imgAllBtn = el("button", `flex:1;min-height:28px;padding:0 10px;border-radius:14px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
     const syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
       const all = imgUrls.length > 0 && imgUrls.every((u) => selectedImgs.has(u));
       imgAllBtn.textContent = all ? "이미지 전체 해제" : "이미지 전체 선택";
@@ -702,7 +704,7 @@
       imgAllBtn.style.color = all ? "#fff" : C.accent;
     };
     imgAllBtn.onclick = () => {
-      if (panel._r || !imgUrls.length) return; // 전부 깨져 비면 every가 true라 문구만 뒤집힘
+      if (!imgUrls.length) return; // 전부 깨져 비면 every가 true라 문구만 뒤집힘
       const all = imgUrls.every((u) => selectedImgs.has(u));
       imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
       imgRows.forEach(({ b, check, u }) => {
@@ -770,8 +772,7 @@
         if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
       });
       b.append(check, thumb, meta);
-      b.onclick = () => {
-        if (panel._r) return; // 동영상 행과 같은 가드 (div 행은 disabled가 안 먹음)
+      b.onclick = () => { // 다운로드 중에도 이미지 선택 가능
         if (selectedImgs.has(u)) selectedImgs.delete(u); else selectedImgs.add(u);
         const on = selectedImgs.has(u);
         b.style.cssText = rowCss(on);
@@ -905,7 +906,7 @@
     progEl.style.opacity = "1";
     card.style.padding = "20px";
     panel.style.opacity = "1";
-    mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
+    mini.style.position = "absolute"; mini.style.left = "16px"; mini.style.right = "16px"; mini.style.top = "14px";
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
     const done = () => {
@@ -937,7 +938,7 @@
     if (morphing || mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions];
     mini.style.display = "block";
-    mini.style.position = "absolute"; mini.style.left = "20px"; mini.style.right = "20px"; mini.style.top = "14px";
+    mini.style.position = "absolute"; mini.style.left = "16px"; mini.style.right = "16px"; mini.style.top = "14px";
     card.style.position = "relative";
     if (root.activeElement && root.activeElement !== mini) mini.focus();
     panel.style.opacity = ".92";
@@ -1616,7 +1617,6 @@
       if (choice === "new") already.forEach((i) => selected.delete(i));
       if (!selected.size && !selectedImgs.size) return;
     }
-    saveImgs([...selectedImgs]); // 선택한 이미지도 후보와 같이 저장 (영상 시작을 막지 않게 병행, 이미지끼리는 순서대로)
     miniThumbs.replaceChildren();
     const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
     thumbUrls.slice(0, 8).forEach((u) => {
@@ -1639,22 +1639,12 @@
     pauseBtn.textContent = "일시정지";
     pauseBtn.setAttribute("aria-pressed", "false");
     rows.forEach((r) => { r.disabled = true; r.style.opacity = ".55"; }); // 비활성 상태가 보이게
-    selRow.disabled = imgBtn.disabled = true; selRow.style.opacity = imgBtn.style.opacity = ".55";
+    selRow.disabled = true; selRow.style.opacity = ".55"; // 이미지 추출은 다운로드 중에도 가능
     controller = new AbortController();
     savedBytes = 0;
     const wasPlaying = videoEl && !videoEl.paused && !videoEl.ended;
-    // 다운로드 중엔 페이지의 모든 영상이 계속 불러오지 않게 멈춰 회선을 아낀다
-    const suspended = [];
-    doc.querySelectorAll("video").forEach((v) => {
-      try {
-        v.pause(); v.preload = "none";
-        // blob(MSE) 플레이어는 주소를 떼면 복구가 안 돼 일시정지만, 일반 영상은 로딩 자체를 끊고 끝나면 되돌린다
-        if (v.getAttribute("src") && !v.currentSrc.startsWith("blob:")) {
-          suspended.push({ v, src: v.getAttribute("src"), time: v.currentTime });
-          v.removeAttribute("src"); v.load();
-        }
-      } catch {}
-    });
+    // 다운로드 중엔 페이지의 모든 영상을 일시정지해 회선을 아낀다 (주소를 떼면 받아둔 버퍼까지 버려져 유지)
+    doc.querySelectorAll("video").forEach((v) => { try { v.pause(); v.preload = "none"; } catch {} });
     barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
@@ -1742,6 +1732,10 @@
           if (err && err.message === "stop") break;
         }
       }
+      if (selectedImgs.size && !controller.signal.aborted) { // 영상 끝나면 선택한 이미지 이어서 저장 (다운로드 중 고른 것 포함)
+        setStatus(`이미지 ${selectedImgs.size}개 저장 중…`, null, true);
+        await saveImgs([...selectedImgs]);
+      }
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
         const row = rows[list.indexOf(item)];
@@ -1785,13 +1779,6 @@
             : `알 수 없는 오류예요${safeMsg ? ` (${safeMsg})` : ""}`)), null, true); // 원문은 주소 제거·길이 제한 후 괄호로만 남김
     } finally {
       panel._cleanup?.();
-      suspended.forEach(({ v, src, time }) => {
-        try {
-          v.setAttribute("src", src);
-          v.load();
-          v.addEventListener("loadedmetadata", () => { try { v.currentTime = time; } catch {} }, { once: true });
-        } catch {}
-      });
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
@@ -1809,7 +1796,7 @@
       closeBtn.style.display = "";
       if (focusLost) closeBtn.focus();
       rows.forEach((r) => { r.disabled = false; r.style.opacity = ""; });
-      selRow.disabled = imgBtn.disabled = false; selRow.style.opacity = imgBtn.style.opacity = "";
+      selRow.disabled = false; selRow.style.opacity = "";
     }
   };
   if (list.length === 1 && !doneHist.has(histKey(list[0].u))) {
