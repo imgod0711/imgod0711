@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.2.10-dev";
+  const VER = "2.2.12-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -357,6 +357,7 @@
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
+  const thumbCss = "width:112px;height:54px;border-radius:8px;flex:none;box-sizing:border-box";
   const rowCss = (on) =>
     "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:4px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
@@ -484,7 +485,7 @@
     );
     if (thumbSrc) {
       const thumb = el("img",
-        "width:112px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        thumbCss + ";object-fit:cover;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.decoding = "async";
       let thumbTry = 0;
@@ -492,7 +493,7 @@
         thumbTry++;
         if (thumbTry < thumbSrcs.length) { thumb.src = thumbSrcs[thumbTry]; return; }
         const ph = el("span",
-          `width:112px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px;box-sizing:border-box`,
+          thumbCss + `;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.45);color:${C.text};font-size:16px`,
           "▶\uFE0E");
         thumb.replaceWith(ph);
       };
@@ -530,7 +531,7 @@
       b.append(check, thumb, meta);
     } else {
       const ph = el("span",
-        `width:112px;height:54px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};box-sizing:border-box`,
+        thumbCss + `;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub}`,
         "▶\uFE0E");
       b.append(check, ph, meta);
     }
@@ -757,7 +758,7 @@
         `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
         "●");
       const thumb = el("img",
-        "width:112px;height:54px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
+        thumbCss + ";object-fit:cover;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
       thumb.onerror = () => { // 진짜 이미지가 아니면 목록에서 제외
@@ -1040,11 +1041,11 @@
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
   let vidLabel = ""; // 영상 몇 개 중 몇 번째인지
+  const infoRank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[MG]B/.test(part) ? 2 : 4; // 남은 시간·속도·받은 양·영상 개수 순
   const setStatus = (txt, frac, say) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
     if (/남은/.test(txt)) { // 확대 패널도 축소 패널과 같은 순서: 남은 시간·속도·받은 양·영상 개수
-      const rank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[MG]B/.test(part) ? 2 : 4;
-      txt = txt.split(" · ").sort((a, b) => rank(a) - rank(b)).join(" · ");
+      txt = txt.split(" · ").sort((a, b) => infoRank(a) - infoRank(b)).join(" · ");
     }
     if (frac != null) lastFrac = frac;
     progEl.hidden = false;
@@ -1059,9 +1060,8 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    const rank = (part) => /남은/.test(part) ? 0 : /[KM]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : 2;
     const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[MG]B(?!\/s)|[KM]B\/s|남은/.test(part))
-      .sort((a, b) => rank(a) - rank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
+      .sort((a, b) => infoRank(a) - infoRank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
     const cells = [];
     miniParts.forEach((part, i) => {
       cells.push(el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box", part));
@@ -1519,7 +1519,7 @@
   const fmtSize = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + "GB" : (n / 1048576).toFixed(1) + "MB"; // 크면 GB
   let etaSmooth = 0; // 남은 시간 보정: 속도 출렁임에 숫자가 뛰지 않게 천천히 따라간다
   const fmtEta = (sec) => {
-    etaSmooth = !etaSmooth ? sec : etaSmooth * .85 + sec * .15;
+    etaSmooth = !etaSmooth ? sec : etaSmooth * .6 + sec * .4;
     const shown = etaSmooth > 60 ? Math.ceil(etaSmooth / 5) * 5 : Math.ceil(etaSmooth); // 1분 넘으면 5초 단위
     return "남은 " + Math.floor(shown / 3600) + ":" + String(Math.floor(shown / 60) % 60).padStart(2, "0") + ":" + String(shown % 60).padStart(2, "0");
   };
