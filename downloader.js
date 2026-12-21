@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.66-dev";
+  const VER = "1.2.67-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -329,7 +329,7 @@
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length ? [0] : []);
   const rowCss = (on) =>
-    "display:grid;grid-template-columns:20px 128px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:84px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:128px minmax(0,1fr);align-items:center;column-gap:10px;text-align:left;min-height:84px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -395,7 +395,7 @@
     try { host = new URL(c.u).host; } catch {}
     if (host) b.title = host; // 말줄임된 host 전체를 툴팁으로 확인 (전체 URL·서명 쿼리는 노출하지 않음)
     const check = el("span",
-      `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box`,
+      `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
       "✓\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
     check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
     const meta = el("span", "flex:1;min-width:0;box-sizing:border-box"); // 이미지 항목과 같은 표시
@@ -597,7 +597,7 @@
     imgUrls.forEach((u, i) => {
       const b = el("div", rowCss(false));
       const check = el("span",
-        `width:20px;flex:none;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box`,
+        `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
         "✓\uFE0E");
       const thumb = el("img",
         "width:128px;height:72px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
