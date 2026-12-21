@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.49-dev";
+  const VER = "1.2.50-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1258,7 +1258,7 @@
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || !list.length) return;
-    zipEntries = (selected.size + selectedImgs.size > 1) ? [] : null;
+    zipEntries = null; // ZIP 없이 1개씩 순서대로 저장
     selectedImgs.forEach((u) => saveImg(u)); // 선택한 이미지도 후보와 같이 저장
     miniThumbs.replaceChildren();
     const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
@@ -1351,19 +1351,27 @@
     };
     try {
       const items = [...selected].sort((a, b) => a - b).map((i) => list[i]);
-      const results = await Promise.allSettled(items.map(async (item, n) => {
+      const results = [];
+      for (let n = 0; n < items.length; n++) { // 1개씩 순서대로 (하나 실패해도 나머지는 계속)
+        const item = items[n];
         const tag = items.length > 1 ? "_" + (n + 1) : "";
-        if (item.type === "HLS" || item.type === "DASH") {
-          const { segs, audio, subs } = item.type === "HLS"
-            ? await parsePlaylist(item.u, controller)
-            : await parseDash(item.u, controller);
-          await downloadHls(segs, controller, tag, item.u + tag);
-          if (audio) await downloadHls(audio, controller, tag + "_a", item.u + tag + "_a");
-          if (subs) await downloadHls(subs, controller, tag + "_sub", item.u + tag + "_sub");
-        } else {
-          await downloadFile(item, controller, tag);
+        try {
+          if (item.type === "HLS" || item.type === "DASH") {
+            const { segs, audio, subs } = item.type === "HLS"
+              ? await parsePlaylist(item.u, controller)
+              : await parseDash(item.u, controller);
+            await downloadHls(segs, controller, tag, item.u + tag);
+            if (audio) await downloadHls(audio, controller, tag + "_a", item.u + tag + "_a");
+            if (subs) await downloadHls(subs, controller, tag + "_sub", item.u + tag + "_sub");
+          } else {
+            await downloadFile(item, controller, tag);
+          }
+          results.push({ status: "fulfilled" });
+        } catch (err) {
+          results.push({ status: "rejected", reason: err });
+          if (err && err.message === "stop") break;
         }
-      })); // 하나 실패해도 나머지는 계속 받는다
+      }
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 끝나고 가능/불가 다시 표시
         const row = rows[list.indexOf(item)];
