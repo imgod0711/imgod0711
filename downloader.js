@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.67-dev";
+  const VER = "1.2.68-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -347,7 +347,12 @@
       r.style.cssText = rowCss(on);
       r.firstChild.style.visibility = on ? "visible" : "hidden";
     });
-    if (typeof selRow !== "undefined") selRow.textContent = selected.size >= list.length ? "전체 해제" : "전체 선택";
+    if (typeof selRow !== "undefined") {
+      const all = selected.size >= list.length;
+      selRow.textContent = all ? "전체 해제" : "전체 선택";
+      selRow.style.background = all ? C.accent : C.accentBg; // 활성화/비활성화 구분
+      selRow.style.color = all ? "#fff" : C.accent;
+    }
     primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개 동시)` : "다운로드";
     primaryBtn.disabled = !selected.size;
     primaryBtn.style.opacity = selected.size ? "1" : ".45";
@@ -396,7 +401,7 @@
     if (host) b.title = host; // 말줄임된 host 전체를 툴팁으로 확인 (전체 URL·서명 쿼리는 노출하지 않음)
     const check = el("span",
       `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:${idx === 0 ? "visible" : "hidden"};box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
-      "✓\uFE0E"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
+      "●"); // 텍스트 표시 강제: 기기별 이모지 렌더링 방지
     check.setAttribute("aria-hidden", "true"); // 선택 상태는 aria-checked가 전달, ✓는 장식
     const meta = el("span", "flex:1;min-width:0;box-sizing:border-box"); // 이미지 항목과 같은 표시
     const resM = c.u.match(/(\d{3,4})x(\d{3,4})/) || c.u.match(/(2160|1440|1080|720|480|360|240)p?\b/i);
@@ -583,6 +588,8 @@
         check.style.visibility = on ? "visible" : "hidden";
       });
       imgAllBtn.textContent = all ? "이미지 전체 선택" : "이미지 전체 해제";
+      imgAllBtn.style.background = all ? C.row : C.accent;
+      imgAllBtn.style.color = all ? C.accent : "#fff";
       if (!list.length) {
         primaryBtn.disabled = !selectedImgs.size;
         primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
@@ -598,7 +605,7 @@
       const b = el("div", rowCss(false));
       const check = el("span",
         `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:hidden;box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`,
-        "✓\uFE0E");
+        "●");
       const thumb = el("img",
         "width:128px;height:72px;object-fit:cover;border-radius:8px;flex:none;box-sizing:border-box;background:rgba(120,120,128,.25)");
       thumb.alt = "";
