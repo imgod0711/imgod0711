@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.0.46-dev";
+  const VER = "2.0.48-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -446,6 +446,8 @@
     } catch { return false; }
     })(); } finally { clearTimeout(timer); }
   };
+  let thumbQueue = Promise.resolve(); // 장면 캡처를 한 번에 하나씩만: 전부 동시에 영상을 불러오면 느린 회선에서 다운로드와 경쟁한다
+  const queueThumb = (fn) => { thumbQueue = thumbQueue.then(() => panel._r ? null : fn()).catch(() => {}); };
   const rows = list.map((c, idx) => {
     const b = el("div", rowCss(list.length === 1 && idx === 0));
     b.setAttribute("role", "checkbox");
@@ -486,9 +488,12 @@
         thumb.replaceWith(ph);
       };
       thumb.src = thumbSrc;
-      if (c.type === "FILE" && list.length > 1) { // 후보별 실제 장면을 썸네일로 (단일은 다운로드와 경쟁 방지)
+      if (c.type === "FILE" && list.length > 1) queueThumb(() => new Promise((resolve) => { // 후보별 실제 장면 (단일은 다운로드와 경쟁 방지, 느리면 이미지 썸네일만으로 충분)
         const v = doc.createElement("video");
         v.muted = true; v.playsInline = true; v.preload = "metadata"; v.crossOrigin = "anonymous";
+        const done = () => { v.removeAttribute("src"); v.load(); resolve(); };
+        const timer = setTimeout(done, 8000); // 느린 서버에서 큐가 영원히 막히지 않게
+        v.onloadedmetadata = () => { if (v.videoHeight && !resHint) meta._res.textContent = `해상도 ${v.videoWidth}×${v.videoHeight}`; };
         v.onloadeddata = () => { try { v.currentTime = Math.min(1, (v.duration || 2) / 2); } catch {} };
         let seekTry = 0;
         v.onseeked = () => {
@@ -508,16 +513,11 @@
             }
             if (avg >= 12) thumb.src = cv.toDataURL("image/jpeg", .7);
           } catch {}
-          v.removeAttribute("src"); v.load();
+          clearTimeout(timer); done();
         };
+        v.onerror = () => { clearTimeout(timer); done(); };
         v.src = c.u;
-      }
-      if (c.type === "FILE" && !resHint && list.length > 1) { // 두 번째부터도 실제 해상도 확인
-        const mv = doc.createElement("video");
-        mv.muted = true; mv.preload = "metadata";
-        mv.onloadedmetadata = () => { if (mv.videoHeight) meta._res.textContent = `해상도 ${mv.videoWidth}×${mv.videoHeight}`; mv.removeAttribute("src"); mv.load(); };
-        mv.src = c.u;
-      }
+      }));
       b.append(check, thumb, meta);
     } else {
       const ph = el("span",
@@ -1013,7 +1013,7 @@
       : /^취소/.test(txt) ? C.sub : C.accent;
     barEl.style.background = barColor;
     miniBar.style.background = barColor;
-    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /MB\/s|남은/.test(part)).join(" · "); // 재시도 중엔 안내 문구, 평소엔 속도·남은 시간만
+    miniDetail.textContent = retrying ? txt : txt.split(" · ").filter((part) => /MB(?!\/s)|MB\/s|남은/.test(part)).join(" · "); // 축소 패널에도 받은 양/전체 양·속도·남은 시간
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
     mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
     if (frac != null) {
@@ -1100,7 +1100,8 @@
       // 받는 양을 실시간으로 세서 첫 세그먼트가 끝날 때까지 "준비 중"으로 멈춰 보이지 않게 한다.
       // 재시도하면 이미 센 양을 되돌려 이중으로 세지 않는다
       let counted = 0;
-      const count = (n) => { if (onBytes && n) { counted += n; onBytes(n); } };
+      const totalLen = range ? range[1] - range[0] + 1 : +(res.headers.get("content-length") || 0);
+      const count = (n) => { if (onBytes && n) { counted += n; onBytes(n, totalLen); } };
       try {
         if (!res.body?.getReader) {
           const buf = await res.arrayBuffer();
@@ -1476,10 +1477,10 @@
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
-      const eta = done > 2 && speed > 0
+      const eta = done >= 1 && speed > 0
         ? " · 남은 약 " + Math.ceil(((bytes / done) * (tasks.length - done)) / 1048576 / speed / 60) + "분"
         : "";
-      const est = done > 2
+      const est = done >= 1
         ? " / 약 " + ((bytes / done) * tasks.length / 1048576).toFixed(0) + "MB"
         : "";
       setStatus(
@@ -1549,10 +1550,10 @@
   }
 
   async function downloadFile(candItem, ctrl, suffix = "") {
-    let bytes = 0, shown = 0;
+    let bytes = 0, shown = 0, total = 0;
     const samples = [];
-    const buf = await fetchBuf(candItem.u, ctrl, null, (d) => {
-      bytes += d;
+    const buf = await fetchBuf(candItem.u, ctrl, null, (d, t) => {
+      bytes += d; if (t) total = t;
       const now = performance.now();
       if (now - shown < 150) return;
       shown = now;
@@ -1560,7 +1561,7 @@
       while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
       const [tOld, bOld] = samples[0];
       const speed = now > tOld ? (bytes - bOld) / 1048576 / ((now - tOld) / 1000) : 0;
-      setStatus(`${(bytes / 1048576).toFixed(1)}MB · ${speed.toFixed(1)}MB/s`, null);
+      setStatus(`${(bytes / 1048576).toFixed(1)}MB${total ? " / " + (total / 1048576).toFixed(1) + "MB" : ""} · ${speed.toFixed(1)}MB/s`, total ? bytes / total : null);
     });
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
     if (/^(<!doctype|<html|<\?xml|[{[])/.test(head)) fail("html"); // HTML·XML·JSON 오류 본문을 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
