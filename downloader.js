@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.33-dev";
+  const VER = "1.2.34-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -328,7 +328,7 @@
   card.append(head);
 
   const listEl = el("div",
-    "margin:14px 0 4px;display:flex;flex-direction:column;gap:8px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
+    "margin:14px 0 4px;display:flex;flex-direction:column;gap:6px !important;max-height:38vh;max-height:38dvh;overflow-y:auto;scrollbar-gutter:stable;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;box-sizing:border-box"); // 목록 높이도 패널처럼 dvh 기준 (vh 폴백 먼저 선언)
   listEl.setAttribute("role", "group"); // 다중 선택 체크박스 묶음 (radiogroup 아님)
   listEl.setAttribute("aria-label", "다운로드 후보");
   card.append(listEl);
@@ -339,7 +339,7 @@
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
   const selected = new Set(list.length ? [0] : []);
   const rowCss = (on) =>
-    "display:flex;align-items:center;gap:10px;text-align:left;min-height:56px;flex:none;padding:8px 12px;border-radius:12px;font-size:15px;line-height:1.35;" +
+    "display:flex;align-items:center;gap:10px;text-align:left;min-height:48px;flex:none;padding:6px 10px;border-radius:12px;font-size:15px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
