@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.79-dev";
+  const VER = "1.2.80-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1350,7 +1350,6 @@
           results.push({ status: "rejected", reason: err });
           if (err && err.message === "stop") break;
         }
-        if (n < items.length - 1) await new Promise((r) => setTimeout(r, 200)); // 1개씩 0.2초 간격
       }
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
