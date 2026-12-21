@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "1.2.71-dev";
+  const VER = "1.2.72-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -603,7 +603,7 @@
         };
       }
     };
-    if (imgUrls.length > 1) listEl.append(imgAllBtn);
+    if (imgUrls.length > 1) { imgAllBtn.style.flex = "1"; selBtnRow.append(imgAllBtn); if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl); } // 전체 선택 옆에 추가
     imgUrls.forEach((u, i) => {
       const b = el("div", rowCss(false));
       const check = el("span",
