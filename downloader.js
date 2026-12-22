@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.17-dev";
+  const VER = "2.5.0";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -355,7 +355,7 @@
     try {
       const p = new URL(c.u);
       const dir = p.pathname.replace(/\/(?:(?:144|240|360|480|540|720|1080|1440|2160)p?|\d{3,4}p|hd|sd|uhd|fhd)(?=\/|$)/gi, "");
-      let stem = (dir.split("/").pop() || "").replace(/\.[^.]+$/, "").replace(/[-_]?(?:\d{3,4}p?|hd|sd|uhd|fhd)$/i, "");
+      let stem = (dir.split("/").pop() || "").replace(/\.[^.]+$/, "").replace(/[-_](?:(?:144|240|360|480|540|720|1080|1440|2160)p?|\d{3,4}p|hd|sd|uhd|fhd)$/i, ""); // 숫자 ID(movie123)는 화질 표기가 아니라 자르지 않는다
       if (/^(?:master|playlist|index|chunklist.*|variant.*|stream.*|video|media)$/i.test(stem)) stem = ""; // 흔한 목록 이름은 같은 영상으로 본다
       key = p.origin + dir.replace(/\/[^/]*$/, "/") + stem + "|" + c.type;
     } catch {}
@@ -497,8 +497,8 @@
     return e;
   };
   // 버튼·글자 규격을 한곳에서 정해 화면마다 어긋나지 않게 한다
-  const btnCss = "min-height:40px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-weight:600;box-sizing:border-box;padding:0";
-  const pillCss = `flex:1;min-height:28px;padding:0 10px;border-radius:14px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.accentBg};color:${C.accent};box-sizing:border-box`; // 보조 버튼 하이라이트·굵기 통일
+  const btnCss = "min-height:44px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-weight:600;box-sizing:border-box;padding:0";
+  const pillCss = `flex:1;min-height:36px;padding:0 10px;border-radius:18px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.accentBg};color:${C.accent};box-sizing:border-box`; // 보조 버튼 하이라이트·굵기 통일
   const iconBtnCss = (right) => `width:44px;height:44px;margin:-6px 0 0 0;border:0;cursor:pointer;position:absolute;right:${right}px;top:0;box-sizing:border-box;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%`;
   const syncIconBtn = (btn, on, icon, name) => {
     btn.innerHTML = icon(on);
@@ -510,11 +510,11 @@
     btn.title = on ? `${name} 켜짐` : `${name} 꺼짐`;
   };
   const wrapCss = "display:block;max-width:100%;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box";
-  const rowTitleCss = wrapCss + ";font-size:13px;font-weight:600;padding-right:22px"; // 받음 아이콘(오른쪽 6px+16px)과 제목이 겹치지 않게
+  const rowTitleCss = wrapCss + ";font-size:13px;font-weight:600;padding-right:28px"; // 받음 아이콘(오른쪽 6px+20px)과 제목이 겹치지 않게
   const rowSmallCss = wrapCss + `;font-size:11px;color:${C.sub}`;
   const checkCss = (vis) => `position:absolute;left:4px;top:2px;z-index:1;width:20px;text-align:center;color:${C.accent};font-weight:700;visibility:${vis};box-sizing:border-box;text-shadow:0 1px 3px rgba(0,0,0,.5)`;
   const trackCss = `height:6px;border-radius:3px;background:${C.track};overflow:hidden;box-sizing:border-box`;
-  const barCss = `display:block;height:100%;width:0;background:${C.accent};border-radius:3px;box-sizing:border-box`;
+  const barCss = `display:block;height:100%;width:0;background:${C.accent};border-radius:3px;box-sizing:border-box;transition:width .15s linear`; // 진행 바가 뚝뚝 끊기지 않게
   const panel = doc.createElement("div");
   panel.id = "_v";
   panel.lang = "ko"; // 섀도우 DOM 안 한국어 UI가 페이지 언어로 읽히지 않게
@@ -537,7 +537,7 @@
   // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
   card.className = "glass";
   root.append(el("style", null,
-    `:host{background:transparent!important;border:0!important}@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible,[role="checkbox"]:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}` +
+    `:host{background:transparent!important;border:0!important}@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible,[role="checkbox"]:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}` +
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
@@ -816,7 +816,7 @@
     const fileName = title + "." + ext; // 항목 표시에서 도메인 제외 (저장 파일명은 도메인_제목 유지)
     meta.append(
       el("b", rowTitleCss, fileName),
-      (() => { const r = el("small", rowSmallCss, `해상도 ${resHint || "확인 중"}`); meta._res = r; b._resEl = r; c._resEl = r; return r; })(),
+      (() => { const r = el("small", rowSmallCss, `해상도 ${resHint || "확인 중"}`); meta._res = r; c._resEl = r; return r; })(),
       (() => { const d = makeDoneEl(c.u); b._doneEl = d; return d; })()
     );
     if (thumbSrc) {
@@ -894,7 +894,8 @@
     probeDone = true;
     oks.forEach((ok, i) => { probeOk[i] = ok; });
     const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
-    order.forEach((i) => listEl.append(rows[i]));
+    const imgAnchor = imgShown ? listEl.querySelector("[data-img-row]") : null;
+    order.forEach((i) => imgAnchor ? listEl.insertBefore(rows[i], imgAnchor) : listEl.append(rows[i]));
     rows.forEach((r, i) => {
       if (oks[i]) { r.style.display = "grid"; return; } // ""면 grid 배치가 사라져 글자가 아래로 감
       r.style.display = "none";
@@ -927,7 +928,7 @@
   const actions = el("div", "display:flex;flex-direction:column;margin-top:8px;box-sizing:border-box");
   const primaryBtn = el("button",
     `flex:1;width:100%;min-width:0;${btnCss};background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font-size:15px`,
-    "다운로드");
+    list.length > 1 ? "전체 다운로드" : "다운로드"); // probe 끝나기 전에도 확정 문구로
   const syncPrimaryBtn = () => { // 주 버튼 문구·활성 상태를 한곳에서 맞춤
     primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개)` :
       !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
@@ -1158,7 +1159,8 @@
       // 머리말·메뉴·바닥글 안의 작은 이미지(로고·아이콘류)
       if (im.getAttribute("aria-hidden") === "true" ||
         /^(presentation|none)$/i.test(im.getAttribute("role") || "")) return;
-      if (im.offsetWidth && im.offsetWidth < 100 && im.offsetHeight < 100) return;
+      if (!im.offsetWidth && !im.offsetHeight) return; // display:none 등 숨은 이미지는 보이는 것만 찾는 기준에서 제외
+      if (im.offsetWidth < 100 && im.offsetHeight < 100) return;
       if (im.closest("header,nav,footer") && im.offsetWidth < 300) return;
       const tooSmall = im.naturalWidth && (im.naturalWidth < 240 || im.naturalHeight < 120);
       const ratio = im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 0;
@@ -1212,6 +1214,8 @@
       imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
       imgRows.forEach(({ b, check, u }) => {
         const on = selectedImgs.has(u);
+        if (b._on === on) return;
+        b._on = on;
         b.style.cssText = rowCss(on);
         b.setAttribute("aria-checked", on ? "true" : "false");
         check.style.visibility = on ? "visible" : "hidden";
@@ -1221,9 +1225,10 @@
       // 저장 중(panel._r) 선택을 바꿔도 비활성화한 저장 버튼이 다시 켜져 같은 이미지를 두 번 받지 않게
       if (!list.length && !panel._r) syncImgOnlyBtn();
     };
-    if (imgUrls.length > 1) { selBtnRow.append(imgAllBtn); imgAllBtn.animate([{opacity:0,transform:"translateX(12px)"},{opacity:1,transform:"none"}],{duration:240,easing:"ease-out"}); if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl); } // 전체 선택 옆에 추가
+    if (imgUrls.length > 1) { selRow.style.display = list.length > 1 ? "" : "none"; selBtnRow.append(imgAllBtn); imgAllBtn.animate([{opacity:0,transform:"translateX(12px)"},{opacity:1,transform:"none"}],{duration:240,easing:"ease-out"}); if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl); } // 전체 선택 옆에 추가
     imgUrls.forEach((u, i) => {
       const b = el("div", rowCss(false));
+      b.dataset.imgRow = "1";
       const check = el("span", checkCss("hidden"), "●");
       const thumb = el("img",
         thumbCss + ";object-fit:cover;background:rgba(120,120,128,.25)");
@@ -1265,6 +1270,7 @@
       b.onclick = () => { // 다운로드 중에도 이미지 선택 가능
         if (selectedImgs.has(u)) selectedImgs.delete(u); else selectedImgs.add(u);
         const on = selectedImgs.has(u);
+        b._on = on;
         b.style.cssText = rowCss(on);
         b.setAttribute("aria-checked", on ? "true" : "false");
         check.style.visibility = on ? "visible" : "hidden";
@@ -1413,17 +1419,21 @@
   // 순서상 가장 위에: z-index 최대 + 문서 맨 뒤 유지.
   // 팝오버 최상위 레이어는 뒤에 반투명 까만 사각형(backdrop)이 생겨 쓰지 않는다
   doc.documentElement.append(panel);
+  const topHost = () => { // 전체화면 요소가 video 자체면 자식이 렌더링되지 않아 패널이 사라진다
+    const fs = doc.fullscreenElement;
+    return fs && fs.tagName !== "VIDEO" ? fs : doc.documentElement;
+  };
   const topObs = new MutationObserver(() => {
     if (!panel.isConnected) { topObs.disconnect(); return; }
-    const host = doc.fullscreenElement || doc.documentElement;
+    const host = topHost();
     if (panel.parentNode !== host || host.lastElementChild !== panel) host.append(panel);
   });
   topObs.observe(doc.documentElement, { childList: true });
-  doc.addEventListener("fullscreenchange", () => {
-    if (!panel.isConnected) return;
-    const host = doc.fullscreenElement || doc.documentElement;
-    host.append(panel);
-  });
+  const onFs = () => {
+    if (!panel.isConnected) { doc.removeEventListener("fullscreenchange", onFs); return; }
+    topHost().append(panel);
+  };
+  doc.addEventListener("fullscreenchange", onFs);
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
       removeEventListener("scroll", onScroll, { capture: true });
@@ -1476,7 +1486,7 @@
   const announce = (txt) => { // 같은 문구 반복 시에도 라이브 영역이 다시 알리게 끝 공백을 번갈아 붙임
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
-  let vidLabel = "", lastMiniKey = ""; // 영상 몇 개 중 몇 번째인지 / 축소 패널 상세 캐시
+  let vidLabel = "", lastMiniKey = "", lastStatusTxt = "", lastBarColor = "", lastMiniPct = ""; // 영상 개수 / 축소 상세·상태 문구·바 색 캐시 (같은 값이면 DOM을 다시 쓰지 않음)
   const infoRank = (part) => /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
   const setStatus = (txt, frac, say) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
@@ -1485,7 +1495,7 @@
     }
     if (frac != null) lastFrac = frac;
     progEl.hidden = false;
-    statusEl.textContent = txt;
+    if (txt !== lastStatusTxt) { lastStatusTxt = txt; statusEl.textContent = txt; }
     if (say) announce(txt);
     // 부분 실패(완료 · 일부 실패)는 실패 알림으로, 새 탭 직접 저장은 완료 알림이 아니다.
     // 분기를 하나로 묶어야 소리가 꺼진 상태에서 실패 진동과 완료 진동이 겹치지 않는다
@@ -1498,15 +1508,15 @@
       if (sndOn) playDoneSound();
     }
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
-    miniPct.textContent = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
+    const miniPctTxt = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
+    if (miniPctTxt !== lastMiniPct) { lastMiniPct = miniPctTxt; miniPct.textContent = miniPctTxt; }
     const retrying = /재시도/.test(txt);
     const barColor = forcedColors ? "Highlight" // 고대비에선 상태색이 강제 팔레트에 묻히지 않게 (확대·축소 바 공통)
       : retrying ? "#ff9f0a" // 재시도 주황, 완료 초록, 실패(부분 실패 포함) 빨강, 취소 회색
       : /실패/.test(txt) ? C.danger
       : /^완료/.test(txt) && !/새 탭/.test(txt) ? "#30d158"
       : /^취소/.test(txt) ? C.sub : C.accent;
-    barEl.style.background = barColor;
-    miniBar.style.background = barColor;
+    if (barColor !== lastBarColor) { lastBarColor = barColor; barEl.style.background = barColor; miniBar.style.background = barColor; }
     const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
       .sort((a, b) => infoRank(a) - infoRank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
     const miniKey = miniParts.join("\u0001");
@@ -1521,7 +1531,7 @@
       miniDetail.replaceChildren(...cells);
     }
     if (frac != null) miniBar.style.width = Math.min(100, Math.max(0, frac * 100)) + "%";
-    mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt);
+    if (mini._ariaTxt !== txt) { mini._ariaTxt = txt; mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + txt); }
     if (frac != null) {
       const pct = Math.min(100, Math.max(0, frac * 100));
       barEl.style.width = pct + "%";
@@ -2461,7 +2471,7 @@
     // 한 번 들어가면 보정값(etaSmooth)이 그 값에 붙잡혀 이후 정상 속도에서도 안 내려온다
     if (!Number.isFinite(sec)) sec = sec > 0 ? 359995 : etaSmooth || 0;
     sec = Math.min(sec, 359995); // 5초 단위 올림 후에도 99:59:55를 넘지 않게
-    etaSmooth = !etaSmooth ? sec : etaSmooth * .6 + sec * .4;
+    etaSmooth = !etaSmooth ? sec : etaSmooth * .75 + sec * .25; // 보정을 조금 더 강하게
     const shown = etaSmooth > 60 ? Math.ceil(etaSmooth / 5) * 5 : Math.ceil(etaSmooth); // 1분 넘으면 5초 단위
     return "남은 " + Math.floor(shown / 3600) + ":" + String(Math.floor(shown / 60) % 60).padStart(2, "0") + ":" + String(shown % 60).padStart(2, "0");
   };
@@ -2632,6 +2642,10 @@
         parts.length = snapParts; bytes = startAt; // 재시도하면 이번 시도분을 되돌려 이중으로 붙지 않게
         if (startAt && res.status === 200) { /* Range 무시 서버: 받은 만큼 버리고 이어받는다 */ }
         else if (startAt && res.status !== 206) fail(res.status);
+        else if (startAt) { // 206이어도 구간 시작이 다르면 이어 붙인 파일이 조용히 손상된다
+          const cr = (res.headers.get("content-range") || "").match(/^bytes\s+(\d+)-/i);
+          if (!cr || +cr[1] !== startAt) { try { res.body?.cancel(); } catch {} fail("416"); }
+        }
         const cl = +(res.headers.get("content-length") || 0);
         if (cl) total = startAt && res.status === 206 ? startAt + cl : cl;
         const reader = res.body?.getReader();
