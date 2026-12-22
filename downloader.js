@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.8-dev";
+  const VER = "2.4.9-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -323,7 +323,7 @@
     searching.id = "_v";
     searching._r = true; // 탐색 중 재실행하면 패널이 중복으로 쌓이지 않게
     searching.style.cssText =
-      "position:fixed!important;top:48px;top:max(48px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+      "position:fixed!important;top:72px;top:max(72px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
       "z-index:2147483647;background:" + (dark ? "rgba(28,28,30," : "rgba(250,250,252,") + bgAlpha + ");color:" + (dark ? "#f5f5f7" : "#1c1c1e") + ";border-radius:16px;cursor:pointer;" +
       "-webkit-backdrop-filter:" + panelBlur + ";backdrop-filter:" + panelBlur + ";" + // 본 패널과 같은 유리 재질 (투명도 줄이기 설정도 함께 따름)
       "padding:14px 18px;font:15px system-ui,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;box-shadow:0 12px 40px rgba(0,0,0,.28);" +
@@ -1401,31 +1401,19 @@
       if (under && under !== panel) under.click();
     }, 350);
   };
-  // 가장 위에 뜨게: z-index 최대 + 팝오버 최상위 레이어(top layer) 사용.
-  // 사이트가 나중에 요소를 붙여 덮으면 다시 맨 뒤로 옮기고, 전체화면이면 그 안으로 넣는다
-  panel.popover = "manual";
-  const bdStyle = doc.createElement("style");
-  bdStyle.textContent = "#_v{background:transparent!important;border:0!important;box-shadow:none!important}#_v::backdrop{background:transparent!important}";
-  doc.documentElement.append(bdStyle);
-  const showTop = () => { try { if (!panel.matches(":popover-open")) panel.showPopover(); } catch {} };
+  // 가장 위에 뜨게: z-index 최대 + 항상 문서 맨 뒤 유지.
+  // (팝오버 최상위 레이어는 까만 반투명 박스가 생겨 쓰지 않는다)
   doc.documentElement.append(panel);
-  showTop();
   const topObs = new MutationObserver(() => {
     if (!panel.isConnected) { topObs.disconnect(); return; }
     const host = doc.fullscreenElement || doc.documentElement;
-    if (panel.parentNode !== host || host.lastElementChild !== panel) {
-      try { panel.hidePopover(); } catch {}
-      host.append(panel);
-      showTop();
-    }
+    if (panel.parentNode !== host || host.lastElementChild !== panel) host.append(panel);
   });
   topObs.observe(doc.documentElement, { childList: true });
   doc.addEventListener("fullscreenchange", () => {
     if (!panel.isConnected) return;
     const host = doc.fullscreenElement || doc.documentElement;
-    try { panel.hidePopover(); } catch {}
     host.append(panel);
-    showTop();
   });
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
