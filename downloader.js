@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.11-dev";
+  const VER = "2.4.12-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -608,6 +608,14 @@
       .sort(([a, av], [b, bv]) => a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0)
       .map(([k, v]) => k + "=" + v).join("&");
     return histHash(x.host + x.pathname + (q ? "?" + q : "") + "|" + title); } catch { return histHash(u + "|" + title); } }; // 주소가 같아도 제목이 다르면 다른 영상으로 구분 (토큰 주소 재사용 사이트)
+  // 토큰이 매번 바뀌는 사이트는 쿼리 포함 키가 안 맞아 기록이 안 남는 것처럼 보인다.
+  // 쿼리 없는 키도 함께 저장·확인해 토큰이 바뀌어도 같은 영상으로 알아본다
+  const histKeys = (u) => {
+    const keys = [histKey(u)];
+    try { const x = new URL(u); keys.push(histHash(x.host + x.pathname + "|" + title)); } catch {}
+    return keys;
+  };
+  const histHas = (u) => histKeys(u).some((k) => doneHist.has(k));
   // FILE 확장자는 경로 끝을 먼저 본다. 주소 전체에서 찾으면 .webm 파일도 서명 쿼리의 file=video.mp4 때문에 .mp4로 저장된다.
   // 경로에 확장자가 없을 때만 쿼리·해시의 확장자를 쓴다 (/download?file=video.webm 형태)
   const fileExt = (u) => {
@@ -636,13 +644,13 @@
   const doneIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="filter:drop-shadow(0 1px 3px rgba(0,0,0,.45))"><circle cx="12" cy="12" r="10" fill="#30d158" stroke="rgba(255,255,255,.85)" stroke-width="1.4"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>`;
   // 다운로드가 완료되면 바로 기록하고 항목에 받음 아이콘을 띄운다
   const markDone = (u, doneEl) => {
-    try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); saveHist(); } catch {}
+    try { histKeys(u).forEach((k) => { doneHist.delete(k); doneHist.add(k); }); saveHist(); } catch {}
     if (doneEl) { doneEl.innerHTML = doneIcon; doneEl.setAttribute("aria-label", "다운로드 받음"); }
   };
   const imgDoneEls = new Map(); // 이미지 주소 -> 받음 표시 요소
   const makeDoneEl = (u) => {
     const d = el("span", "position:absolute;right:6px;top:6px;z-index:1;display:flex;box-sizing:border-box");
-    if (doneHist.has(histKey(u))) { d.innerHTML = doneIcon; d.setAttribute("aria-label", "다운로드 받음"); }
+    if (histHas(u)) { d.innerHTML = doneIcon; d.setAttribute("aria-label", "다운로드 받음"); }
     return d;
   };
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
@@ -2707,7 +2715,7 @@
       refreshSelection();
       if (!selected.size && !selectedImgs.size) return;
     }
-    const already = [...selected].filter((i) => doneHist.has(histKey(list[i].u)));
+    const already = [...selected].filter((i) => histHas(list[i].u));
     if (already.length) {
       panel._choosing = true;
       const choice = await new Promise((resolve) => {
@@ -2911,7 +2919,7 @@
         // 다시 받은 항목은 최신으로 옮겨 20000개 제한에서 먼저 지워지지 않게
         items.forEach((item, n) => { // 부분 실패 시 실패한 항목까지 "받음"으로 기록하지 않음
           if (!results[n] || results[n].status !== "fulfilled") return;
-          const k = histKey(item.u); doneHist.delete(k); doneHist.add(k);
+          histKeys(item.u).forEach((k) => { doneHist.delete(k); doneHist.add(k); });
         });
         saveHist();
       } catch {}
@@ -2979,7 +2987,7 @@
       if (focusLost) closeBtn.focus();
     }
   };
-  if (list.length === 1 && !doneHist.has(histKey(list[0].u))) {
+  if (list.length === 1 && !histHas(list[0].u)) {
     if (list[0].sure) primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
     else probePromise.then((oks) => { if (oks[0] && panel.isConnected) primaryBtn.click(); });
   }
