@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.1-dev";
+  const VER = "2.6.2-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1380,7 +1380,7 @@
       if (im.getAttribute("aria-hidden") === "true" ||
         /^(presentation|none)$/i.test(im.getAttribute("role") || "")) return;
       if (!im.offsetWidth && !im.offsetHeight) return; // display:none 등 숨은 이미지는 보이는 것만 찾는 기준에서 제외
-      if (im.naturalWidth === 300 && im.naturalHeight === 360) return; // 300×360 사진은 추출하지 않음 (사용자 지시)
+      if ((im.naturalWidth === 300 && im.naturalHeight === 360) || (im.naturalWidth === 400 && im.naturalHeight === 300)) return; // 300×360·400×300 사진은 추출하지 않음 (사용자 지시)
       if (im.offsetWidth < 100 && im.offsetHeight < 100) return;
       if (im.closest("header,nav,footer") && im.offsetWidth < 300) return;
       const tooSmall = im.naturalWidth && (im.naturalWidth < 240 || im.naturalHeight < 120);
