@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.0";
+  const VER = "2.6.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1724,7 +1724,7 @@
       if (sndOn) playDoneSound();
     }
     mediaBar(txt, frac, say || forceMedia); // 진행·완료·실패를 미디어 바에도 표시
-    const miniPctTxt = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
+    const miniPctTxt = frac != null && frac >= 1 ? "↓ 완료" : frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 100%면 축소 패널에 완료라고 표시 // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     if (miniPctTxt !== lastMiniPct) { lastMiniPct = miniPctTxt; miniPct.textContent = miniPctTxt; }
     const retrying = /재시도/.test(txt);
     const barColor = forcedColors ? "Highlight" // 고대비에선 상태색이 강제 팔레트에 묻히지 않게 (확대·축소 바 공통)
