@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.106-dev";
+  const VER = "2.3.115-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -630,7 +630,7 @@
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const thumbCss = "width:112px;height:50px;border-radius:8px;flex:none;box-sizing:border-box";
   const rowCssOf = (on) =>
-    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:5px 4px;border-radius:12px;font-size:13px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:5px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
@@ -935,7 +935,7 @@
   retryBtn.hidden = true;
   // 완료 진동 선택 (기본 꺼짐, 사이트별 저장). 켜면 완료 문구가 뜰 때 한 번 울린다
   let vibOn = false;
-  try { vibOn = localStorage.getItem("_dl_vib") === "1"; } catch {}
+  try { vibOn = localStorage.getItem("_dl_vib") !== "0"; } catch {} // 기본 켜짐
   // 제목 줄 오른쪽, 닫기 버튼 왼쪽에 작은 아이콘으로만 표시한다
   const vibBtn = el("button", iconBtnCss(44));
   vibBtn.id = "_dl_vib";
@@ -951,13 +951,13 @@
   head.append(vibBtn);
   // 완료 소리 선택 (진동과 따로, 기본 꺼짐, 사이트별 저장)
   let sndOn = false, sndCtx = null;
-  try { sndOn = localStorage.getItem("_dl_snd") === "1"; } catch {}
-  const playDoneSound = () => {
+  try { sndOn = localStorage.getItem("_dl_snd") !== "0"; } catch {} // 기본 켜짐
+  const playDoneSound = (kind = "done") => {
     try {
       sndCtx = sndCtx || new (window.AudioContext || window.webkitAudioContext)();
       if (sndCtx.state === "suspended") sndCtx.resume();
       const t = sndCtx.currentTime;
-      [880, 1318.5].forEach((freq, i) => {
+      ({ done: [880, 1318.5], fail: [440, 329.6], })[kind].forEach((freq, i) => { // 완료·실패 소리 구분 (취소는 알리지 않음)
         const o = sndCtx.createOscillator(), g = sndCtx.createGain();
         o.type = "sine"; o.frequency.value = freq;
         g.gain.setValueAtTime(0.0001, t + i * 0.14);
@@ -1404,9 +1404,10 @@
       if (pct != null) {
         // 재생 속도를 1로 두면 바가 숫자보다 혼자 앞서 올라간다. 속도를 0으로 고정하고
         // 위치만 실제 진행률로 갱신해 숫자와 바를 맞춘다 (0을 거부하면 아주 느린 속도로)
-        const pos = Math.round(Math.min(1, Math.max(0, frac)) * 1000);
-        try { navigator.mediaSession.setPositionState({ duration: 1000, position: pos, playbackRate: 0 }); }
-        catch { navigator.mediaSession.setPositionState({ duration: 1000, position: pos, playbackRate: 0.001 }); }
+        // 전체를 100:00으로 두면 왼쪽 숫자가 퍼센트(45:00 = 45%)로 읽힌다
+        const pos = Math.round(Math.min(1, Math.max(0, frac)) * 6000);
+        try { navigator.mediaSession.setPositionState({ duration: 6000, position: pos, playbackRate: 0 }); }
+        catch { navigator.mediaSession.setPositionState({ duration: 6000, position: pos, playbackRate: 0.001 }); }
       }
     } catch {}
   };
@@ -1424,8 +1425,11 @@
     progEl.hidden = false;
     statusEl.textContent = txt;
     if (say) announce(txt);
-    if (say && vibOn && /^완료/.test(txt)) try { navigator.vibrate && navigator.vibrate(600); } catch {}
-    if (say && sndOn && /^완료/.test(txt)) playDoneSound();
+    // 부분 실패(완료 · 일부 실패)도 실패 소리로 알린다
+    if (say && vibOn && /실패/.test(txt)) try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch {}
+    if (say && sndOn && /실패/.test(txt)) playDoneSound("fail");
+    else if (say && vibOn && /^완료/.test(txt)) try { navigator.vibrate && navigator.vibrate(600); } catch {}
+    if (say && sndOn && /^완료/.test(txt) && !/실패/.test(txt)) playDoneSound();
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
     miniPct.textContent = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     const retrying = /재시도/.test(txt);
@@ -2337,7 +2341,8 @@
       (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "").trim() || "video")).slice(0, 120);
     const enc = new TextEncoder();
     const now = new Date(); // 짧은 날짜 꼬리: 26D22 = 2026년 12월(December) 22일
-    const dateTag = "_" + String(now.getFullYear()).slice(2) + "JFMAMJJASOND"[now.getMonth()] + String(now.getDate()).padStart(2, "0");
+    const dateTag = "_" + String(now.getFullYear()).slice(2) + "JFMAMJJASOND"[now.getMonth()] + String(now.getDate()).padStart(2, "0") +
+      "_" + [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""); // 24시간 시분초
     while (enc.encode(name + dateTag + suffix + ext).length > 240) name = name.slice(0, -1);
     a.download = name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + dateTag + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
     (doc.body || doc.documentElement).append(a); // body 없는 페이지(프레임셋 등)에서도 저장되게
