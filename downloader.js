@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.5-dev";
+  const VER = "2.5.6-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1123,15 +1123,42 @@
     // 이미지만 저장할 때도 실행 중으로 표시한다. 안 그러면 Esc로 패널만 사라지고
     // 저장은 뒤에서 계속되거나, 북마크릿 재실행이 패널을 갈아치워도 저장이 겹치고,
     // 저장 중 이미지 선택이 비활성화한 저장 버튼을 다시 켜 같은 이미지를 두 번 받는다
-    if (own) { controller = new AbortController(); panel._r = true; }
+    if (own) { // 이미지만 저장할 때도 동영상과 같은 구조: 무음 오디오·미디어 바·WakeLock·가드·일시정지/취소
+      controller = new AbortController(); panel._r = true;
+      runDateTag = makeDateTag(); // 이미지만 저장할 때도 그 저장 시작 시간으로 통일
+      panel._paused = false;
+      pauseBtn.textContent = "일시정지";
+      pauseBtn.setAttribute("aria-pressed", "false");
+      cancelBtn.hidden = false;
+      pauseBtn.hidden = false;
+      subRow.style.display = "flex";
+      closeBtn.style.display = "none";
+      await startBackground();
+    }
     const res = { saved: 0, opened: 0, failed: 0, cancelled: false };
     try {
+      let done = 0;
       for (const u of urls) {
+        while (panel._paused && !controller.signal.aborted) await sleep(200); // 일시정지는 이미지 사이에서 실제로 멈춤
         if (controller.signal.aborted) break; // 취소 뒤 남은 이미지는 저장하지 않는다
+        setStatus(`이미지 ${done}/${urls.length} 저장 중…`, urls.length ? done / urls.length : 1, false, true);
         const r = await saveImg(u);
         if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
+        done++;
+        setStatus(`이미지 ${done}/${urls.length} 저장 중…`, urls.length ? done / urls.length : 1, false, true); // 이미지마다 미디어 바 퍼센트 갱신
       }
-    } finally { res.cancelled = controller.signal.aborted; if (own) { controller = null; panel._r = false; } }
+    } finally {
+      res.cancelled = controller.signal.aborted;
+      if (own) {
+        const focusLost = root.activeElement === pauseBtn || root.activeElement === cancelBtn;
+        controller = null; panel._r = false; panel._paused = false;
+        cancelBtn.hidden = true;
+        pauseBtn.hidden = true;
+        subRow.style.display = "none";
+        closeBtn.style.display = "";
+        if (focusLost) closeBtn.focus();
+      }
+    }
     return res;
   };
   imgBtn.onclick = () => {
@@ -1238,7 +1265,6 @@
         primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
         primaryBtn.style.opacity = "1";
         primaryBtn.textContent = "저장 중…";
-        setStatus(`이미지 ${selectedImgs.size}개 저장 중…`, null, true);
         const r = await saveImgs([...selectedImgs]);
         syncImgOnlyBtn();
         // 취소 후 일부만 저장됐거나 새 탭으로 넘어간 건 완료 문구·완료 알림으로 표시하지 않는다
@@ -1246,6 +1272,7 @@
           : r.failed || r.opened
           ? `이미지 ${r.saved}개 저장` + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") + (r.failed ? ` · ${r.failed}개 실패` : "")
           : `완료 · 이미지 ${r.saved}개 저장`, r.failed || r.opened || r.cancelled ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
+        panel._cleanup?.(); // 최종 문구가 미디어 바에 잠시 남게 한 뒤 정리 (동영상 흐름과 같은 방식)
       };
     };
     syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
@@ -1530,7 +1557,7 @@
   };
   let vidLabel = "", lastMiniKey = "", lastStatusTxt = "", lastBarColor = "", lastMiniPct = ""; // 영상 개수 / 축소 상세·상태 문구·바 색 캐시 (같은 값이면 DOM을 다시 쓰지 않음)
   const infoRank = (part) => /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
-  const setStatus = (txt, frac, say) => {
+  const setStatus = (txt, frac, say, forceMedia) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
     if (/[KMG]B/.test(txt)) { // 확대 정보 순서 항상: 남은 시간(있으면 맨 앞)·속도·받은 양·영상 개수
       txt = txt.split(" · ").sort((a, b) => infoRank(a) - infoRank(b)).join(" · ");
@@ -1549,7 +1576,7 @@
       if (vibOn) try { navigator.vibrate && navigator.vibrate(600); } catch {}
       if (sndOn) playDoneSound();
     }
-    mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
+    mediaBar(txt, frac, say || forceMedia); // 진행·완료·실패를 미디어 바에도 표시
     const miniPctTxt = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     if (miniPctTxt !== lastMiniPct) { lastMiniPct = miniPctTxt; miniPct.textContent = miniPctTxt; }
     const retrying = /재시도/.test(txt);
@@ -1593,6 +1620,80 @@
     }
   };
   let controller = null;
+  // 백그라운드 유지 구조(동영상·이미지 공통): WakeLock + 무음 오디오 keepalive + 미디어 바 + beforeunload 가드.
+  // 정리는 panel._cleanup에 넣어 두고, 최종 문구를 미디어 바에 남긴 뒤 호출 쪽이 부른다
+  const startBackground = async () => {
+    let wakeLock = null, wakeStopped = false;
+    // 재요청 때 이전 센티넬을 놓지 않으면 참조만 덮여 다운로드가 끝나도 화면이 계속 켜져 있고,
+    // 정리 뒤 늦게 도착한 요청은 panel._r만 보면 다음 다운로드 중에 붙어 같은 일이 생긴다
+    const reqWake = () => navigator.wakeLock?.request("screen").then((w) => {
+      if (!wakeStopped && panel._r) { wakeLock?.release().catch(() => {}); wakeLock = w; }
+      else w.release().catch(() => {});
+    }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
+    reqWake();
+    const onVis = () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
+      if (doc.visibilityState === "visible" && panel._r) reqWake();
+    };
+    doc.addEventListener("visibilitychange", onVis);
+
+    // 무음 오디오 재생으로 페이지가 얼지 않게 유지 (백그라운드 꼼수)
+    let keepAlive = null, keepAliveUrl = null, prevMetadata = null, metadataSet = false;
+    try {
+      const sr = 8000, secs = 10; // 미디어 바는 5초 넘는 미디어에만 뜸
+      const buf = new Int16Array(sr * secs);
+      for (let i = 0; i < buf.length; i++)
+        buf[i] = Math.sin((2 * Math.PI * 25 * i) / sr) * 3000; // 신호는 크지만 25Hz라 폰 스피커로는 안 들림 (무음이면 미디어 바가 안 뜸)
+      const wav = new DataView(new ArrayBuffer(44 + buf.length * 2));
+      const wstr = (off, str) => { for (let i = 0; i < str.length; i++) wav.setUint8(off + i, str.charCodeAt(i)); };
+      wstr(0, "RIFF"); wav.setUint32(4, 36 + buf.length * 2, true); wstr(8, "WAVEfmt ");
+      wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+      wav.setUint32(24, sr, true); wav.setUint32(28, sr * 2, true);
+      wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+      wstr(36, "data"); wav.setUint32(40, buf.length * 2, true);
+      buf.forEach((v, i) => wav.setInt16(44 + i * 2, v, true));
+      keepAliveUrl = URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" }));
+      keepAlive = new Audio(keepAliveUrl);
+      keepAlive.loop = true;
+      keepAlive.volume = 1; // 볼륨을 낮추면 무음으로판정돼 미디어 바가 안 뜸
+      await Promise.race([keepAlive.play(), sleep(2000)]); // 재생 응답이 없어도 다운로드가 멈추지 않게
+      if ("mediaSession" in navigator) {
+        prevMetadata = navigator.mediaSession.metadata;
+        navigator.mediaSession.metadata = new MediaMetadata({ title: "다운로드 중", artist: title, artwork: thumbSrc ? [{ src: thumbSrc }] : [] });
+        metadataSet = true;
+        mediaOn = true;
+        panel._mediaToken = (panel._mediaToken || 0) + 1; // 이전 다운로드의 지연 정리가 이 표시를 지우지 않게
+        try { // 미디어 바 재생/일시정지 버튼을 다운로드 일시정지/재개에 연결
+          navigator.mediaSession.setActionHandler("pause", () => { if (!panel._paused) pauseBtn.click(); keepAlive.play().catch(() => {}); });
+          navigator.mediaSession.setActionHandler("play", () => { if (panel._paused) pauseBtn.click(); keepAlive.play().catch(() => {}); });
+        } catch {}
+      }
+    } catch { // 재생·미디어 세션 설정이 실패하면 오디오를 멈추고 URL도 해제한다 (안 그러면 소리만 남는다)
+      try { if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; } } catch {}
+      if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
+      keepAlive = null; keepAliveUrl = null; mediaOn = false;
+    }
+    const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
+    addEventListener("beforeunload", guard);
+    panel._cleanup = () => {
+      doc.removeEventListener("visibilitychange", onVis);
+      removeEventListener("beforeunload", guard);
+      wakeStopped = true; // 정리 뒤 늦게 도착한 WakeLock 요청이 다음 다운로드에 붙지 않게
+      wakeLock?.release().catch(() => {}); wakeLock = null;
+      mediaOn = false;
+      const token = (panel._mediaToken = (panel._mediaToken || 0) + 1);
+      const stopMedia = () => {
+        if (panel._mediaToken !== token) return; // 새 다운로드가 시작됐으면 건드리지 않음
+        if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; }
+        if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
+        if (metadataSet && "mediaSession" in navigator) {
+          navigator.mediaSession.metadata = prevMetadata; // 사이트 원래 값 복원
+          try { navigator.mediaSession.setActionHandler("pause", null); navigator.mediaSession.setActionHandler("play", null); } catch {}
+        }
+      };
+      if (metadataSet) setTimeout(stopMedia, 10000); // 완료·실패 문구가 미디어 바에 잠시 남게
+      else stopMedia();
+    };
+  };
   let failedAux = []; // 실패한 보조 트랙 작업 (다시 받기 버튼용, 실패했을 때만 버튼 표시)
   retryBtn.onclick = async () => {
     if (panel._r || !failedAux.length) return;
@@ -1600,6 +1701,7 @@
     retryBtn.hidden = true;
     panel._r = true;
     controller = new AbortController();
+    runDateTag = makeDateTag(); // 보조 트랙 재시도는 그 재시도 시작 시간
     primaryBtn.disabled = true;
     primaryBtn.style.opacity = "1"; // 다시 받는 중 주버튼이 비활성 투명도로 흐려지지 않게
     primaryBtn.textContent = "받는 중…";
@@ -2480,6 +2582,12 @@
   }
 
   let savedBytes = 0;
+  // 파일명 날짜·시간 태그는 파일마다 저장된 시간이 아니라 다운로드 시작한 시간으로 통일한다
+  // (한 번의 다운로드에서 영상·보조 오디오/자막·이미지 전부 같은 태그)
+  let runDateTag = "";
+  const makeDateTag = (now = new Date()) => // 짧은 날짜 꼬리: 26D22 = 2026년 12월(December) 22일
+    "_" + String(now.getFullYear()).slice(2) + "JFMAMJJASOND"[now.getMonth()] + String(now.getDate()).padStart(2, "0") +
+    "_" + [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""); // 24시간 시분초
   const resumeCache = new Map(); // 실패 시 받은 세그먼트를 들고 있다가 같은 후보 재시도 때 이어받기
   const saveBlob = (parts, ext, suffix = "") => {
     const total = parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
@@ -2493,9 +2601,7 @@
       // 다른 파일로 오인할 수 있어 함께 지운다 (이모지 결합용 U+200D는 남긴다)
       (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "").trim() || "video")).slice(0, 120);
     const enc = new TextEncoder();
-    const now = new Date(); // 짧은 날짜 꼬리: 26D22 = 2026년 12월(December) 22일
-    const dateTag = "_" + String(now.getFullYear()).slice(2) + "JFMAMJJASOND"[now.getMonth()] + String(now.getDate()).padStart(2, "0") +
-      "_" + [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""); // 24시간 시분초
+    const dateTag = runDateTag || makeDateTag();
     while (enc.encode(name + dateTag + suffix + ext).length > 240) name = name.slice(0, -1);
     a.download = name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + dateTag + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
     (doc.body || doc.documentElement).append(a); // body 없는 페이지(프레임셋 등)에서도 저장되게
@@ -2826,6 +2932,7 @@
     // 영상·이미지 선택과 추출은 다운로드 중에도 가능 (+로 추가)
     controller = new AbortController();
     savedBytes = 0;
+    runDateTag = makeDateTag(); // 영상·보조 트랙·이미지 전부 이 시작 시간 태그를 쓴다
     // 다운로드 중엔 페이지의 모든 영상을 일시정지해 회선을 아낀다 (주소를 떼면 받아둔 버퍼까지 버려져 유지).
     // 끝나면 각 영상의 preload·재생 상태를 원래대로 되돌린다
     const pageVids = [...doc.querySelectorAll("video")].map((v) =>
@@ -2834,76 +2941,7 @@
     barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
-    let wakeLock = null, wakeStopped = false;
-    // 재요청 때 이전 센티넬을 놓지 않으면 참조만 덮여 다운로드가 끝나도 화면이 계속 켜져 있고,
-    // 정리 뒤 늦게 도착한 요청은 panel._r만 보면 다음 다운로드 중에 붙어 같은 일이 생긴다
-    const reqWake = () => navigator.wakeLock?.request("screen").then((w) => {
-      if (!wakeStopped && panel._r) { wakeLock?.release().catch(() => {}); wakeLock = w; }
-      else w.release().catch(() => {});
-    }).catch(() => {}); // await하면 클릭 제스처가 식어 오디오 재생이 막힐 수 있음
-    reqWake();
-    const onVis = () => { // 숨겨지면 WakeLock이 자동 해제돼 다시 보일 때 재요청
-      if (doc.visibilityState === "visible" && panel._r) reqWake();
-    };
-    doc.addEventListener("visibilitychange", onVis);
-
-    // 무음 오디오 재생으로 페이지가 얼지 않게 유지 (백그라운드 꼼수)
-    let keepAlive = null, keepAliveUrl = null, prevMetadata = null, metadataSet = false;
-    try {
-      const sr = 8000, secs = 10; // 미디어 바는 5초 넘는 미디어에만 뜸
-      const buf = new Int16Array(sr * secs);
-      for (let i = 0; i < buf.length; i++)
-        buf[i] = Math.sin((2 * Math.PI * 25 * i) / sr) * 3000; // 신호는 크지만 25Hz라 폰 스피커로는 안 들림 (무음이면 미디어 바가 안 뜸)
-      const wav = new DataView(new ArrayBuffer(44 + buf.length * 2));
-      const wstr = (off, str) => { for (let i = 0; i < str.length; i++) wav.setUint8(off + i, str.charCodeAt(i)); };
-      wstr(0, "RIFF"); wav.setUint32(4, 36 + buf.length * 2, true); wstr(8, "WAVEfmt ");
-      wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
-      wav.setUint32(24, sr, true); wav.setUint32(28, sr * 2, true);
-      wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
-      wstr(36, "data"); wav.setUint32(40, buf.length * 2, true);
-      buf.forEach((v, i) => wav.setInt16(44 + i * 2, v, true));
-      keepAliveUrl = URL.createObjectURL(new Blob([wav.buffer], { type: "audio/wav" }));
-      keepAlive = new Audio(keepAliveUrl);
-      keepAlive.loop = true;
-      keepAlive.volume = 1; // 볼륨을 낮추면 무음으로판정돼 미디어 바가 안 뜸
-      await Promise.race([keepAlive.play(), sleep(2000)]); // 재생 응답이 없어도 다운로드가 멈추지 않게
-      if ("mediaSession" in navigator) {
-        prevMetadata = navigator.mediaSession.metadata;
-        navigator.mediaSession.metadata = new MediaMetadata({ title: "다운로드 중", artist: title, artwork: thumbSrc ? [{ src: thumbSrc }] : [] });
-        metadataSet = true;
-        mediaOn = true;
-        panel._mediaToken = (panel._mediaToken || 0) + 1; // 이전 다운로드의 지연 정리가 이 표시를 지우지 않게
-        try { // 미디어 바 재생/일시정지 버튼을 다운로드 일시정지/재개에 연결
-          navigator.mediaSession.setActionHandler("pause", () => { if (!panel._paused) pauseBtn.click(); keepAlive.play().catch(() => {}); });
-          navigator.mediaSession.setActionHandler("play", () => { if (panel._paused) pauseBtn.click(); keepAlive.play().catch(() => {}); });
-        } catch {}
-      }
-    } catch { // 재생·미디어 세션 설정이 실패하면 오디오를 멈추고 URL도 해제한다 (안 그러면 소리만 남는다)
-      try { if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; } } catch {}
-      if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
-      keepAlive = null; keepAliveUrl = null; mediaOn = false;
-    }
-    const guard = (e) => { e.preventDefault(); e.returnValue = ""; };
-    addEventListener("beforeunload", guard);
-    panel._cleanup = () => {
-      doc.removeEventListener("visibilitychange", onVis);
-      removeEventListener("beforeunload", guard);
-      wakeStopped = true; // 정리 뒤 늦게 도착한 WakeLock 요청이 다음 다운로드에 붙지 않게
-      wakeLock?.release().catch(() => {}); wakeLock = null;
-      mediaOn = false;
-      const token = (panel._mediaToken = (panel._mediaToken || 0) + 1);
-      const stopMedia = () => {
-        if (panel._mediaToken !== token) return; // 새 다운로드가 시작됐으면 건드리지 않음
-        if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; }
-        if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
-        if (metadataSet && "mediaSession" in navigator) {
-          navigator.mediaSession.metadata = prevMetadata; // 사이트 원래 값 복원
-          try { navigator.mediaSession.setActionHandler("pause", null); navigator.mediaSession.setActionHandler("play", null); } catch {}
-        }
-      };
-      if (metadataSet) setTimeout(stopMedia, 10000); // 완료·실패 문구가 미디어 바에 잠시 남게
-      else stopMedia();
-    };
+    await startBackground();
     try {
       const items = [];
       if (!vidQueue.length && !selectedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
@@ -2966,8 +3004,7 @@
       }
       vidLabel = "";
       let imgFailed = 0, imgOpened = 0, imgCancelled = false;
-      if (queuedImgs.size && !controller.signal.aborted) { // 영상 끝나면 추가한 이미지 이어서 저장
-        setStatus(`이미지 ${queuedImgs.size}개 저장 중…`, null, true);
+      if (queuedImgs.size && !controller.signal.aborted) { // 영상 끝나면 추가한 이미지 이어서 저장 (진행률은 saveImgs가 표시)
         const r = await saveImgs([...queuedImgs]);
         imgFailed = r.failed; imgOpened = r.opened;
         imgCancelled = controller.signal.aborted;
