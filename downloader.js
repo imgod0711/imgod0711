@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.12-dev";
+  const VER = "2.4.13-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -522,7 +522,7 @@
     "position:fixed!important;top:72px;top:max(72px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
     "width:min(560px,calc(100% - 24px));max-height:calc(100vh - 24px);" +
     "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
-    "margin:0;padding:0;inset:auto;border:0!important;background:transparent!important;box-shadow:none!important;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
+    "margin:0;padding:0;border:0!important;background:transparent!important;box-shadow:none!important;z-index:2147483647;box-sizing:border-box;contain:layout style paint"; // inset:auto를 넣으면 앞의 top/left가 덮여 패널이 화면 밖으로 밀린다
   panel.style.width = panelW;
   panel.style.left = panelLeft;
   panel.style.colorScheme = dark ? "dark" : "light"; // 패널 테마와 스크롤바 등 시스템 렌더링 색을 맞춤 (사이트 테마와 달라도 패널 안은 일관)
