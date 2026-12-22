@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.89-dev";
+  const VER = "2.3.91-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -878,6 +878,24 @@
     `margin-top:8px;min-height:40px;width:100%;border-radius:16px;border:0;cursor:pointer;background:${C.accentBg};color:${C.accent};font:inherit;font-weight:600;box-sizing:border-box`,
     "실패한 오디오/자막 다시 받기");
   retryBtn.hidden = true;
+  // 완료 진동 선택 (기본 꺼짐, 사이트별 저장). 켜면 완료 문구가 뜰 때 한 번 울린다
+  let vibOn = false;
+  try { vibOn = localStorage.getItem("_dl_vib") === "1"; } catch {}
+  const vibBtn = el("button",
+    `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;box-sizing:border-box`);
+  const syncVibBtn = () => {
+    vibBtn.textContent = vibOn ? "완료 진동 켜짐" : "완료 진동 꺼짐";
+    vibBtn.style.background = vibOn ? C.accent : C.row;
+    vibBtn.style.color = vibOn ? "#fff" : C.text;
+    vibBtn.setAttribute("aria-pressed", vibOn ? "true" : "false");
+  };
+  vibBtn.onclick = () => {
+    vibOn = !vibOn;
+    try { localStorage.setItem("_dl_vib", vibOn ? "1" : "0"); } catch {}
+    syncVibBtn();
+    if (vibOn) try { navigator.vibrate && navigator.vibrate(80); } catch {} // 켠 걸 바로 느낄 수 있게 짧게
+  };
+  syncVibBtn();
   // 이미지 추출: 페이지 이미지·포스터·현재 화면을 골라 저장
   const imgBtn = el("button",
     `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
@@ -1011,7 +1029,15 @@
         // 진짜 주소를 적는 지연 로딩 라이브러리도 있어 같은 목록으로 본다
         ...["data-src", "data-original", "data-lazy-src", "data-url", "data-original-src",
           "data-actualsrc", "data-hi-res-src", "data-full-src", "data-lazy"].map((a) => im.getAttribute(a))].filter(Boolean);
-      const tooSmall = im.naturalWidth && (im.naturalWidth < 200 || im.naturalHeight < 100);
+      // 장식 이미지 제외: 스크린리더용으로 숨긴 이미지, 화면에 작게 표시되는
+      // 아이콘·아바타·배지(원본이 커도 표시가 작으면 장식일 가능성이 높다),
+      // 머리말·메뉴·바닥글 안의 작은 이미지(로고·아이콘류)
+      if (im.getAttribute("aria-hidden") === "true" ||
+        /^(presentation|none)$/i.test(im.getAttribute("role") || "")) return;
+      const dispSmall = im.offsetWidth && im.offsetWidth < 100 && im.offsetHeight < 100;
+      if (dispSmall && !(im.naturalWidth < 200 && im.offsetWidth >= 200)) return;
+      if (im.closest("header,nav,footer") && im.offsetWidth < 300) return;
+      const tooSmall = im.naturalWidth && (im.naturalWidth < 240 || im.naturalHeight < 120);
       const ratio = im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 0;
       if (tooSmall || ratio > 4 || (ratio && ratio < .2)) { // 배너 비율 제외
         // 자리 표시자로 보일 때만 data-*를 살린다. 크게 표시되는데 원본이 작거나
@@ -1019,12 +1045,12 @@
         const placeholder = im.naturalWidth < 200 && (!srcLow || srcLow.startsWith("data:") ||
           im.naturalWidth <= 2 || im.offsetWidth >= 200 ||
           /placeholder|blank|spinner|loading|transparent|lqip|blur/.test(srcLow));
-        if (placeholder) lazy.forEach((u) => { if (u !== (im.currentSrc || im.src)) addUrl(u); });
+        if (placeholder) { const u = lazy.find((x) => x !== (im.currentSrc || im.src)); if (u) addUrl(u); }
         return;
       }
-      addUrl(im.currentSrc || im.src);
-      addUrl(srcsetBest(im.srcset));
-      lazy.forEach(addUrl);
+      // img 하나에서는 가장 좋은 주소 하나만 넣는다. 현재 주소·srcset·지연 로딩
+      // 주소를 전부 넣으면 같은 이미지가 크기만 다르게 여러 장으로 나온다
+      addUrl(lazy[0] || srcsetBest(im.srcset) || im.currentSrc || im.src);
     });
     // 진짜 img 태그 이미지만 수집한다 (사용자 결정: picture·이미지 링크·og:image·포스터·배경 등 제외)
     const imgUrls = [...urls]; // 전부 표시
@@ -1146,7 +1172,7 @@
   };
   const primaryRow = el("div", "display:flex;gap:8px;box-sizing:border-box");
   primaryRow.append(primaryBtn, addImgBtn);
-  actions.append(primaryRow, subRow, retryBtn);
+  actions.append(primaryRow, subRow, retryBtn, vibBtn);
   card.append(imgBtn, actions);
 
   if (!list.length) {
@@ -1328,6 +1354,7 @@
     progEl.hidden = false;
     statusEl.textContent = txt;
     if (say) announce(txt);
+    if (say && vibOn && /^완료/.test(txt)) try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {}
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
     miniPct.textContent = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     const retrying = /재시도/.test(txt);
