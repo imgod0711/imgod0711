@@ -3,18 +3,91 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.4-dev";
+  const VER = "2.6.114-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
+    old._stopMedia?.(); // 완료 문구를 남긴 옛 미디어 바·무음 오디오가 새 패널 표시를 덮지 않게 즉시 정리
     old.remove();
   }
   const abs = (u, base) => new URL(u, base || location.href).href;
+  // 메타 값을 content=가 아니라 value=에 적는 사이트도 있어, 영상 후보·제목·대표
+  // 이미지가 한쪽 표기만 놓치지 않게 같은 기준으로 읽는다 (content=가 있으면 우선)
+  const metaVal = (el) => el?.content || el?.getAttribute?.("value") || "";
+  // 마이크로데이터·RDFa 주소 값은 content·value·href·src·resource·data 중 어디에든
+  // 적힐 수 있어 contentUrl·thumbnailUrl이 같은 기준으로 읽는다 (앞쪽 표기 우선)
+  const schemaUrl = (el) => el.getAttribute("content") || el.getAttribute("value") || el.href || el.src || el.getAttribute("href") || el.getAttribute("resource") || el.data;
+  // JSON-LD 주소 값은 문자열이거나 {"@id":주소}·MediaObject/ImageObject 객체로
+  // 적힐 수 있어 영상 주소와 대표 이미지가 같은 기준으로 읽는다. 객체 표기는
+  // 실제 파일 주소인 url·contentUrl을 식별자일 수 있는 @id보다 먼저 본다
+  const ldUrl = (v) => typeof v === "string" ? v
+    : v && typeof v === "object" ? [v.url, v.contentUrl, v["@id"]].find((x) => typeof x === "string")
+    : undefined;
+  // contentUrl은 ImageObject·AudioObject에도 적힌다. 종류를 안 보면 대표 이미지나
+  // 오디오 파일이 확장자 없는 영상(FILE?)으로 섞여 목록에 뜨고 자동 시작까지 할 수
+  // 있어, 영상이라고 적힌 객체는 남기고 이미지·오디오로 적힌 객체만 뺀다
+  // (encodingFormat이 image/*·audio/*인 경우도 같은 기준, 종류 표기 없으면 기존대로)
+  const ldNonVideo = (v) => {
+    const types = [].concat(v?.["@type"] || []).join(" ");
+    if (/videoobject/i.test(types)) return false;
+    const enc = [].concat(v?.encodingFormat || []).join(" ");
+    return /(?:imageobject|audioobject|photograph)/i.test(types)
+      || /(?:^|[\s,;])(?:image|audio)\//i.test(enc);
+  };
+  // JSON-LD에만 대표 이미지를 적은 페이지도 og:image·마이크로데이터와 같은 기준으로
+  // 본다. 썸네일 후보와 이미지 추출 제외 목록이 같은 목록을 봐야 한쪽만 빠지지 않는다
+  // (배열·객체 표기는 영상 주소와 같은 기준, 깨진 JSON은 건너뜀)
+  const ldThumbs = () => {
+    const out = [];
+    doc.querySelectorAll('script[type*="ld+json" i]').forEach((el) => {
+      try {
+        const walk = (v) => {
+          if (!v || typeof v !== "object") return;
+          for (const tu of Array.isArray(v.thumbnailUrl) ? v.thumbnailUrl : [v.thumbnailUrl]) {
+            const u = ldUrl(tu);
+            if (u) out.push(u);
+          }
+          Object.values(v).forEach(walk);
+        };
+        walk(JSON.parse(el.textContent));
+      } catch {}
+    });
+    return out;
+  };
   // 영상 확장자 목록은 탐지·스캔·저장 확장자가 같은 목록을 봐야 한쪽에만 있는 형식을 놓치지 않는다
   const VID_EXT = "m3u8|mpd|mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v";
   const FILE_EXT = VID_EXT.replace("m3u8|mpd|", "");
   const fail = (m) => { throw Error(m); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Content-Length를 중복으로 보내는 서버·프록시는 브라우저가 "12345, 12345"처럼
+  // 쉼표로 합쳐 돌려줘 숫자로 바로 바꾸면 NaN이 돼 예상 용량이 통째로 빠진다
+  // (퍼센트 분모가 실제보다 작아짐). 같은 값이 반복되면 그 값으로, "1,234,567"
+  // 천 단위 쉼표도 같은 기준으로 읽는다. 서로 다른 값이 섞이면 어느 쪽이 맞는지
+  // 알 수 없어 깨진 값(0)으로 두고 기존 추정·보정 흐름으로 진행한다
+  const clVal = (v) => {
+    const t = String(v ?? "").trim();
+    if (/^\d+$/.test(t)) return +t;
+    const dup = t.split(/,\s+/);
+    if (dup.length > 1 && dup.every((d) => /^\d+$/.test(d)))
+      return dup.every((d) => +d === +dup[0]) ? +dup[0] : 0;
+    if (/^\d{1,3}(,\d{3})+$/.test(t)) return +t.replace(/,/g, "");
+    const parts = t.split(",");
+    if (parts.length > 1 && parts.every((d) => /^\d+$/.test(d)) &&
+        parts.every((d) => +d === +parts[0])) return +parts[0];
+    return 0;
+  };
+  // Content-Range를 "bytes=0-999/1,234"·"bytes 0 - 999 / 1,234"처럼 적어 보내는
+  // 서버·프록시가 있어 표준 표기만 보면 구간 확인이 실패해 전체를 다시 받거나
+  // (조각·직접 파일 이어받기) 예상 용량이 빠진다(크기 확인). 세 곳이 같은 기준으로
+  // 읽는다. 전체 크기가 *면 0, 구간이 *면 시작·끝은 -1로 둬 구간 확인에서 걸린다
+  const crParse = (v) => {
+    const m = String(v ?? "").trim().match(/^bytes\s*=?\s*(?:(\d[\d,]*)\s*-\s*(\d[\d,]*)\s*\/\s*(\d[\d,]*|\*)|\*\/(\d[\d,]*))$/i);
+    if (!m) return null;
+    const num = (x) => /^\d+$/.test(x) || /^\d{1,3}(,\d{3})+$/.test(x) ? +x.replace(/,/g, "") : -1;
+    if (m[4] !== undefined) { const t = num(m[4]); return t < 0 ? null : [-1, -1, t]; }
+    const a = num(m[1]), b = num(m[2]), t = m[3] === "*" ? 0 : num(m[3]);
+    return a < 0 || b < 0 || t < 0 || b < a || (t && t <= b) ? null : [a, b, t];
+  };
   // AbortSignal.any가 없는 구형 브라우저에선 헤더 타임아웃이 통째로 빠져 응답 없는
   // 서버에서 영원히 멈췄다. 직접 합친다: headers()는 타임아웃만 끄고(본문은 걸리는
   // 만큼 받음) 사용자 취소 연결은 done()까지 유지해야 본문 중 취소도 먹는다
@@ -204,9 +277,23 @@
     // 같은 목록으로 본다. 목록이 갈라지면 한쪽에만 있는 이름은 통째로 놓친다
     const dataAttrs = ["data-src", "data-url", "data-video", "data-video-src", "data-hls",
       "data-stream", "data-file", "data-mp4", "data-m3u8", "data-playlist", "data-manifest", "data-dash"];
-    // type 표기(application/x-mpegURL·video/webm 등)로 종류를 읽는다
-    const knownOf = (t) => /mpegurl/i.test(t || "") ? "HLS!"
-      : /dash/i.test(t || "") ? "DASH!" : /^(?:video\/|application\/(?:x-)?mp4\b)/i.test(t || "") ? "FILE!" : null; // !는 type 표기라 확장자보다 우선한다는 표시 (addCand)
+    // type 표기(application/x-mpegURL·video/webm 등)로 종류를 읽는다.
+    // 후보 확인(probe)은 application/x-matroska·x-mov·vnd.ms-asf처럼 video/가 아닌
+    // 이름도 파일로 통과시키는데 여기서 video/*·application/mp4만 믿으면, 확장자 없는
+    // 링크·og:video:type·JSON-LD encodingFormat 후보가 통째로 빠진다 (probe와 같은 목록,
+    // octet-stream 같은 뭉뚱그린 형식은 종류를 알려주지 않아 그대로 제외).
+    // encodingFormat에 "HLS"만 적는 경우도 mpegURL 표기와 같은 기준으로 본다.
+    // "m3u8"·"mpd"·".mp4"처럼 확장자 이름만 적는 경우도 마찬가지다. 안 그러면
+    // 확장자 없는 플레이리스트 주소가 FILE로 받아져 텍스트를 저장하려다 실패하고,
+    // og:video:type이 "mp4"뿐이면 확장자 없는 og 후보가 통째로 빠진다
+    // (파일 확장자 목록은 FILE_EXT와 같은 목록, audio/mp4처럼 슬래시 뒤 이름은 안 본다)
+    // "mp4,webm"·"application/octet-stream,video/mp4"처럼 쉼표로 이은 목록도 같은
+    // 기준으로 본다. 쉼표 뒤 공백이 없거나 뭉뚱그린 형식이 앞에 있으면 영상 표기가
+    // 있어도 후보가 통째로 빠진다 (HLS·DASH 표기는 이미 어디에 있어도 읽는다)
+    const knownOf = (t) => /mpegurl|\b(?:hls|m3u8)\b/i.test(t || "") ? "HLS!"
+      : /dash|\bmpd\b/i.test(t || "") ? "DASH!"
+      : /(?:^|[\s,;])(?:video\/|application\/(?:x-|vnd\.ms-|vnd\.rn-)?(?:mp4|matroska|quicktime|mov|mkv|m4v|flv|wmv|asf|f4v|avi|mpeg|ogg|ogv|webm|3g2|divx|rmvb|realmedia|m2v|msvideo|m2ts|mts|vob)\b)/i.test(t || "")
+        || new RegExp("(?:^|[\\s,;])\\.?(?:" + FILE_EXT + ")(?=[\\s,;]|$)", "i").test(t || "") ? "FILE!" : null; // !는 type 표기라 확장자보다 우선한다는 표시 (addCand)
     // video/source 태그와 data-* 속성. video 요소나 그 안 source의 주소는
     // 확장자가 없어도 브라우저가 재생하는 미디어라 종류를 아는 것으로 본다
     // (picture source는 이미지라 제외, data-*는 종류를 모르므로 확장자 기준 유지)
@@ -223,7 +310,9 @@
     // 확장자·광고 검사는 addCand가 하므로 as가 fetch여도 영상 확장자일 때만 남고,
     // RSS 같은 대체 링크는 type이 영상 형식이 아니고 확장자도 없어 남지 않는다
     // rel 토큰·as 값도 대문자로 적는 사이트가 있어 이미지 preload와 같은 기준으로 가리지 않는다
-    root.querySelectorAll('link[rel~="preload" i][href],link[rel~="prefetch" i][href],link[rel~="alternate" i][href]')
+    // 옛 공유 규격인 <link rel="video_src">에만 영상 주소를 적는 페이지도 같은 기준으로 본다.
+    // 플레이어 주소를 적는 경우도 있어 확장자 없는 주소는 og:video처럼 type 표기가 있을 때만 믿는다
+    root.querySelectorAll('link[rel~="preload" i][href],link[rel~="prefetch" i][href],link[rel~="alternate" i][href],link[rel~="video_src" i][href]')
       .forEach((el) => addCand(el.href, baseScore + 15,
         knownOf(el.type) || ((el.as || "").toLowerCase() === "video" ? "FILE?" : null), base)); // as="video"면 확장자 없어도 영상
     // 직접 파일 링크(<a href="…mp4">)는 후보가 하나도 없을 때의 전체 HTML 스캔에서만
@@ -235,24 +324,26 @@
     // 확장자·광고 검사는 addCand가 하므로 플래시·PDF 같은 비영상은 남지 않는다
     root.querySelectorAll("embed[src]").forEach((el) => addCand(el.src, baseScore + 15, knownOf(el.type), base));
     root.querySelectorAll("object[data]").forEach((el) => addCand(el.data, baseScore + 15, knownOf(el.type), base));
-    // og:video / twitter stream 메타. property·name 값을 OG:VIDEO처럼 대문자로 적는
+    // og:video / twitter stream 메타. og:*를 name=에, twitter:*를 property=에 적는
+    // 사이트도 있어 속성 이름은 가리지 않는다 (제목·대표 이미지 메타도 같은 기준).
+    // property·name 값을 OG:VIDEO처럼 대문자로 적는
     // 사이트도 있어 선택자에서 대소문자를 가리지 않는다 (제목·이미지 메타도 같은 기준).
     // og:video는 시청 페이지 주소인 경우도 많아
     // og:video:type이 영상 형식일 때만 확장자 없는 주소를 믿고, twitter stream은
     // 직접 스트림 주소로 정의돼 있어 그대로 믿는다
-    const ogKnown = knownOf((root.querySelector('meta[property="og:video:type" i]') || {}).content);
+    const ogKnown = knownOf(metaVal(root.querySelector('meta[property="og:video:type" i],meta[name="og:video:type" i]')));
     root.querySelectorAll(
-      'meta[property="og:video" i],meta[property="og:video:url" i],meta[property="og:video:secure_url" i]'
-    ).forEach((el) => addCand(el.content, baseScore + 25, ogKnown, base));
+      'meta[property="og:video" i],meta[name="og:video" i],meta[property="og:video:url" i],meta[name="og:video:url" i],meta[property="og:video:secure_url" i],meta[name="og:video:secure_url" i]'
+    ).forEach((el) => addCand(metaVal(el), baseScore + 25, ogKnown, base));
     // twitter stream도 content_type이 따로 적히면 og:video:type과 같은 기준으로 본다.
     // 안 그러면 /stream.mp4 경로로 주는 HLS를 FILE로 받아 플레이리스트를 저장하려다 실패한다
-    const twKnown = knownOf((root.querySelector('meta[name="twitter:player:stream:content_type" i]') || {}).content);
-    root.querySelectorAll('meta[name="twitter:player:stream" i]')
-      .forEach((el) => addCand(el.content, baseScore + 25, twKnown || "FILE?", base));
+    const twKnown = knownOf(metaVal(root.querySelector('meta[property="twitter:player:stream:content_type" i],meta[name="twitter:player:stream:content_type" i]')));
+    root.querySelectorAll('meta[property="twitter:player:stream" i],meta[name="twitter:player:stream" i]')
+      .forEach((el) => addCand(metaVal(el), baseScore + 25, twKnown || "FILE?", base));
     // JSON-LD contentUrl은 영상 파일 자체의 주소로 정의돼 있어 확장자가 없어도 믿는다.
     // 스크립트 스캔은 확장자가 있을 때만 잡아 /watch?id=… 형태를 통째로 놓쳤다.
     // embedUrl은 플레이어 페이지 주소라 받지 않는다 (광고 검사는 addCand 기준 유지).
-    // contentUrl이 배열이거나 {"@id":주소} 형태인 JSON-LD도 있어 함께 읽고,
+    // contentUrl이 배열이거나 {"@id":주소}·url 필드를 둔 객체 형태인 JSON-LD도 있어 함께 읽고,
     // encodingFormat이 HLS/DASH라고 적혀 있으면 /stream.mp4 경로라도 그 종류를 믿는다
     // (og:video:type·twitter stream과 같은 기준)
     // type에 charset 같은 파라미터가 붙거나 대문자로 적힌 JSON-LD도 같은 것으로 본다 (제목 쪽도 동일)
@@ -263,10 +354,11 @@
           // encodingFormat이 배열이면 첫 값만 보지 않는다. ["video/mp4","application/x-mpegURL"]처럼
           // 뭉뚱그린 표기가 앞에 있으면 플레이리스트를 FILE로 받아 텍스트를 저장하려다 실패한다
           const known = knownOf(Array.isArray(v.encodingFormat) ? v.encodingFormat.join(" ") : v.encodingFormat) || "FILE?";
-          for (const cu of Array.isArray(v.contentUrl) ? v.contentUrl : [v.contentUrl]) {
-            if (typeof cu === "string") addCand(cu, baseScore + 22, known, base);
-            else if (cu && typeof cu["@id"] === "string") addCand(cu["@id"], baseScore + 22, known, base);
-          }
+          // 중첩된 대표 이미지(ImageObject)까지 재귀하므로 이미지·오디오 객체의
+          // contentUrl과, contentUrl 값 자체가 그런 객체인 경우는 영상에서 뺀다
+          if (!ldNonVideo(v)) for (const cu of Array.isArray(v.contentUrl) ? v.contentUrl : [v.contentUrl])
+            if (!(cu && typeof cu === "object" && ldNonVideo(cu)))
+              addCand(ldUrl(cu), baseScore + 22, known, base);
           Object.values(v).forEach(walk);
         };
         walk(JSON.parse(el.textContent));
@@ -275,9 +367,40 @@
     // 마이크로데이터 contentUrl(<meta itemprop="contentUrl" content=…>)도 JSON-LD와
     // (itemprop은 토큰 목록이라 다른 이름과 함께 적혀도 잡히게 ~=로 본다)
     // 같은 정의라 확장자가 없어도 믿는다. JSON-LD만 보면 마이크로데이터로만 적은
-    // 페이지는 /watch?id=… 형태를 통째로 놓친다 (embedUrl은 플레이어 페이지라 제외)
-    root.querySelectorAll('[itemprop~="contentUrl" i]').forEach((el) =>
-      addCand(el.getAttribute("content") || el.href || el.src || el.getAttribute("href"), baseScore + 22, "FILE?", base));
+    // 페이지는 /watch?id=… 형태를 통째로 놓친다 (embedUrl은 플레이어 페이지라 제외).
+    // 같은 itemscope 안의 encodingFormat도 JSON-LD와 같은 기준으로 본다. 안 그러면
+    // /stream.mp4 경로로 주는 HLS를 FILE로 받아 플레이리스트를 저장하려다 실패하고,
+    // 확장자 없는 HLS는 확실하지 않은 후보로 숨겨질 수 있다 (중첩 itemscope의
+    // encodingFormat은 다른 객체의 것이라 제외, 여러 개면 JSON-LD 배열처럼 함께 본다)
+    // RDFa(property="contentUrl"·typeof="VideoObject")도 마이크로데이터와 같은
+    // schema.org 정의라 같은 기준으로 본다. 안 그러면 RDFa로만 적은 페이지는
+    // 확장자 없는 주소를 통째로 놓치고, encodingFormat의 HLS 표기도 못 읽는다
+    // (schema: 접두사 표기 포함, 중첩 typeof·itemscope의 encodingFormat은 제외)
+    const microKnown = (el) => {
+      const scope = el.closest?.("[itemscope],[typeof]") || el.parentElement;
+      if (!scope?.querySelectorAll) return "FILE?";
+      const vals = [...scope.querySelectorAll('[itemprop~="encodingFormat" i],[property~="encodingFormat" i],[property~="schema:encodingFormat" i]')]
+        .filter((e) => !e.closest?.("[itemscope],[typeof]") || e.closest("[itemscope],[typeof]") === scope)
+        .map((e) => e.getAttribute?.("content") || e.getAttribute?.("value") || e.textContent || "");
+      const enc = vals.join(" ");
+      // JSON-LD와 같은 기준: encodingFormat이 image/*·audio/*면 종류 표기
+      // (itemtype·typeof)가 없어도 대표 이미지·오디오라 영상에서 뺀다
+      // (VideoObject로 적힌 경우는 아래에서 유지, 중첩 범위 것은 위에서 제외)
+      if (/(?:^|[\s,;])(?:image|audio)\//i.test(enc)) return null;
+      return knownOf(enc) || "FILE?";
+    };
+    // RDFa는 주소 값을 resource=에, object는 data=에 적기도 해 그 표기만 있는
+    // 페이지는 contentUrl을 통째로 놓친다 (기존 content·value·href·src 우선순위 유지)
+    root.querySelectorAll('[itemprop~="contentUrl" i],[property~="contentUrl" i],[property~="schema:contentUrl" i]').forEach((el) => {
+      // JSON-LD와 같은 기준: ImageObject·AudioObject 범위 안의 contentUrl은
+      // 대표 이미지·오디오라 영상 후보에서 뺀다 (VideoObject로 적혔으면 유지)
+      const scope = el.closest?.("[itemscope],[typeof]");
+      const types = (scope?.getAttribute?.("itemtype") || "") + " " + (scope?.getAttribute?.("typeof") || "");
+      if (!/videoobject/i.test(types) && /(?:imageobject|audioobject|photograph)/i.test(types)) return;
+      const known = microKnown(el);
+      if (!known && !/videoobject/i.test(types)) return; // encodingFormat이 이미지·오디오
+      addCand(schemaUrl(el), baseScore + 22, known || "FILE?", base);
+    });
     // 스크립트 안의 URL
     root.querySelectorAll("script").forEach((el) => scanText(el.textContent, baseScore + 12, base));
     // 섀도우 DOM: 커스텀 요소(my-player 등)는 div·section 선택자에 안 걸려 통째로
@@ -337,11 +460,20 @@
     searching.style.left = panelLeft;
     searching.style.colorScheme = dark ? "dark" : "light"; // 본 패널과 같은 사이트 테마
     searching.lang = "ko"; // 페이지 언어와 달라도 한국어 UI로 읽히게
-    searching.setAttribute("role", "status"); // 스크린리더에도 탐색 중임을 알림
+    searching.setAttribute("role", "button"); // 눌러서 취소하는 요소라 스크린리더에도 버튼으로 읽히게 (status는 누를 수 있는 것으로 안 읽힘)
+    searching.setAttribute("aria-live", "polite"); // 버튼으로 바꿔도 탐색 중 안내는 그대로 읽히게
     doc.documentElement.append(searching);
     searching.textContent = "동영상 탐색 중… 재생을 시작해 보세요 · 눌러서 취소"; // DOM에 붙인 뒤 텍스트를 넣어야 라이브 영역으로 읽히는 기기가 있음
     let cancelled = false;
     searching.onclick = () => { cancelled = true; searching.remove(); };
+    searching.tabIndex = 0; // div 표시도 키보드로 취소 가능하게 (행 선택과 같은 기준, 포커스는 뺏지 않음)
+    // 섀도우 밖 요소라 패널 안 :focus-visible 규칙이 닿지 않고 사이트 CSS가 윤곽을 지울 수 있어 직접 표시 (마우스 포커스에는 안 그림)
+    searching.onfocus = () => { if (searching.matches(":focus-visible")) { searching.style.outline = "2px solid " + (dark ? "#0a84ff" : "#007aff"); searching.style.outlineOffset = "2px"; } };
+    searching.onblur = () => { searching.style.outline = ""; searching.style.outlineOffset = ""; };
+    searching.onkeydown = (e) => {
+      if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" || e.key === " " || e.key === "Escape") { e.preventDefault(); searching.click(); }
+    };
     const deadline = Date.now() + 1200; // 이미지 전용 페이지에서 오래 기다리지 않게
     while (!cand.size && !cancelled && Date.now() < deadline) {
       await sleep(500);
@@ -401,7 +533,7 @@
     const prev = titles.get(t);
     if (!prev || prev < s) titles.set(t, s);
   };
-  const siteName = (doc.querySelector('meta[property="og:site_name" i]') || {}).content || "";
+  const siteName = metaVal(doc.querySelector('meta[property="og:site_name" i],meta[name="og:site_name" i]'));
   const stripSite = (t) => {
     if (!t) return t;
     let out = String(t).trim();
@@ -445,12 +577,16 @@
     }), 90);
   });
   const meta = (sel, score) =>
-    doc.querySelectorAll(sel).forEach((el) => addTitle(stripSite(el.content), score));
-  meta('meta[property="og:title" i]', 95);
-  meta('meta[name="twitter:title" i]', 92);
+    doc.querySelectorAll(sel).forEach((el) => addTitle(stripSite(metaVal(el)), score));
+  meta('meta[property="og:title" i],meta[name="og:title" i]', 95);
+  meta('meta[property="twitter:title" i],meta[name="twitter:title" i]', 92);
   meta('meta[name="title" i]', 85);
-  doc.querySelectorAll('[itemprop~="name" i]').forEach((el) =>
-    addTitle(el.getAttribute("content") || el.textContent, 88));
+  // 마이크로데이터 headline과 RDFa name·headline(property="name"·schema:name)도
+  // JSON-LD name·headline과 같은 schema.org 정의라 같은 기준으로 본다. 안 그러면
+  // RDFa로만 제목을 적은 페이지는 contentUrl은 읽어도 제목을 통째로 놓쳐
+  // 엉뚱한 짧은 문구나 "video"가 파일명이 된다 (contentUrl RDFa와 같은 기준)
+  doc.querySelectorAll('[itemprop~="name" i],[itemprop~="headline" i],[property~="name" i],[property~="schema:name" i],[property~="headline" i],[property~="schema:headline" i]').forEach((el) =>
+    addTitle(stripSite(el.getAttribute("content") || el.getAttribute("value") || el.textContent), 88));
   const videoEl = doc.querySelector("video");
   if (videoEl) {
     addTitle(videoEl.getAttribute("aria-label"), 90);
@@ -546,25 +682,42 @@
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
-  const head = el("div", "position:relative;box-sizing:border-box;padding-right:126px;min-height:32px;touch-action:none;cursor:grab");
+  const head = el("div", "position:relative;box-sizing:border-box;padding-right:126px;min-height:32px;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none"); // 드래그 중 제목 글자가 선택되거나 길게 눌러 복사 메뉴가 뜨지 않게
+  // 드래그한 패널은 left/top이 px로 고정돼 회전·창 축소 뒤 화면 밖에 남아 ✕를 못 누를 수 있다.
+  // 안 옮긴 패널(transform으로 가운데 정렬)은 건드리지 않고, 옮긴 패널만 드래그와 같은 경계로 끌어온다
+  const clampPanel = () => {
+    if (panel.style.transform !== "none") return;
+    const r = panel.getBoundingClientRect();
+    panel.style.left = Math.min(Math.max(0, r.left), Math.max(0, innerWidth - r.width)) + "px";
+    panel.style.top = Math.min(Math.max(0, r.top), Math.max(0, innerHeight - 60)) + "px";
+  };
+  let dragId = null; // 드래그 중인 포인터 하나만 따라간다 (다른 손가락·오른쪽 클릭이 패널을 튀게 하지 않게)
   head.addEventListener("pointerdown", (e) => { // 제목 영역 드래그로 패널 이동
+    if (dragId !== null || e.button !== 0) return; // 이미 드래그 중이거나 주 버튼이 아니면 무시 (터치·펜도 button 0)
     if (e.target === closeBtn || e.target.closest?.("#_dl_vib,#_dl_snd")) return;
+    dragId = e.pointerId;
     const r = panel.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     panel.style.transform = "none";
     panel.style.left = r.left + "px";
     panel.style.top = r.top + "px";
-    head.setPointerCapture(e.pointerId);
+    try { head.setPointerCapture(e.pointerId); } catch { dragId = null; return; } // 캡처 실패 시 dragId가 남아 이후 드래그가 영원히 막힌다
     const move = (ev) => {
-      panel.style.left = Math.min(Math.max(0, ev.clientX - dx), innerWidth - r.width) + "px";
-      panel.style.top = Math.min(Math.max(0, ev.clientY - dy), innerHeight - 60) + "px";
+      if (ev.pointerId !== dragId) return;
+      panel.style.left = Math.min(Math.max(0, ev.clientX - dx), Math.max(0, innerWidth - r.width)) + "px";
+      panel.style.top = Math.min(Math.max(0, ev.clientY - dy), Math.max(0, innerHeight - 60)) + "px";
     };
     // pointercancel(터치 중단·브라우저 제스처 가로채기)도 up과 같이 정리하지 않으면
     // move 리스너가 남아 누르지 않은 포인터 움직임에도 패널이 따라다닌다
-    const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); head.removeEventListener("pointercancel", up); };
+    const up = (ev) => {
+      if (ev.pointerId !== dragId) return; // 다른 포인터를 떼도 드래그는 계속
+      dragId = null;
+      head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up); head.removeEventListener("pointercancel", up); head.removeEventListener("lostpointercapture", up);
+    };
     head.addEventListener("pointermove", move);
     head.addEventListener("pointerup", up);
     head.addEventListener("pointercancel", up);
+    head.addEventListener("lostpointercapture", up); // 캡처만 풀리고 up/cancel이 안 와도 드래그 상태가 남지 않게
   });
   const titleBox = el("div", "flex:1;min-width:0;box-sizing:border-box");
   const ttl = el("div",
@@ -720,7 +873,9 @@
     return Math.min(allDone ? 1 : .99, got / est); // 실제 비율 그대로 (전부 끝나기 전엔 100%로 보이지 않게)
   };
   const jobReport = (force = false) => {
-    if (!job || panel._paused) return; // 일시정지 문구 고정 (재개하면 다음 진행에서 갱신)
+    // 일시정지 문구 고정 (재개하면 다음 진행에서 갱신). 종료 뒤 늦게 끝난 크기
+    // 확인이 완료·취소 최종 문구를 진행 문구로 덮지 않게 실행 중에만 보고한다
+    if (!job || !panel._r || panel._paused) return;
     const now = performance.now();
     if (!force && now - job.shown < 150) return;
     job.shown = now;
@@ -758,10 +913,10 @@
           const timer = setTimeout(() => ctrl.abort(), 4000);
           try {
             const r = await fetch(u, { ...opts, signal: ctrl.signal });
-            const cr = (r.headers.get("content-range") || "").match(/\/(\d+)\s*$/);
-            const cl = +(r.headers.get("content-length") || 0);
+            const cr = crParse(r.headers.get("content-range"));
+            const cl = clVal(r.headers.get("content-length"));
             try { r.body?.cancel(); } catch {}
-            if (cr && +cr[1] > 0) return +cr[1];
+            if (cr && cr[2] > 0) return cr[2];
             if (r.ok && cl > 0 && !(opts.headers && r.status === 206)) return cl; // Range 206의 길이는 1바이트뿐
           } catch {} finally { clearTimeout(timer); }
         }
@@ -791,10 +946,17 @@
   const thumbSrcs = [...new Set([
     videoEl && videoEl.poster,
     // 이미지 추출과 같은 기준: og:image만 보면 secure_url·twitter:image:src에만
-    // 적힌 대표 이미지를 썸네일 후보에서 놓쳐 자리 표시만 뜬다
-    ...['meta[property="og:image" i]', 'meta[property="og:image:url" i]',
-      'meta[property="og:image:secure_url" i]', 'meta[name="twitter:image" i]',
-      'meta[name="twitter:image:src" i]'].map((sel) => (doc.querySelector(sel) || {}).content),
+    // 적힌 대표 이미지를 썸네일 후보에서 놓쳐 자리 표시만 뜬다. og:image는
+    // 여러 개 적을 수 있어 첫 개만 보면 나머지가 후보·제외 양쪽에서 빠진다
+    ...['meta[property="og:image" i],meta[name="og:image" i]', 'meta[property="og:image:url" i],meta[name="og:image:url" i]',
+      'meta[property="og:image:secure_url" i],meta[name="og:image:secure_url" i]', 'meta[property="twitter:image" i],meta[name="twitter:image" i]',
+      'meta[property="twitter:image:src" i],meta[name="twitter:image:src" i]'].flatMap((sel) => [...doc.querySelectorAll(sel)].map((el) => metaVal(el))),
+    // 옛 공유 규격 link rel="image_src"만 있는 대표 이미지도 썸네일 후보로 본다
+    ...[...doc.querySelectorAll('link[rel~="image_src" i][href]')].map((el) => el.href),
+    // schema.org thumbnailUrl(마이크로데이터·RDFa)로만 대표 이미지를 적은 페이지도
+    // og:image·image_src와 같은 기준으로 본다 (contentUrl과 같은 값 표기)
+    ...[...doc.querySelectorAll('[itemprop~="thumbnailUrl" i],[property~="thumbnailUrl" i],[property~="schema:thumbnailUrl" i]')].map(schemaUrl),
+    ...ldThumbs(), // JSON-LD 대표 이미지도 같은 기준
     ...[...doc.querySelectorAll("img")].slice(0, 5).map((im) => im.currentSrc || im.src),
   ].filter(Boolean))];
   const thumbSrc = thumbSrcs[0] || "";
@@ -809,6 +971,17 @@
       if (disp) r.style.display = disp;
       r.firstChild.style.visibility = on ? "visible" : "hidden";
     });
+    // 이미지 행도 같은 곳에서 맞춘다. 자동 다운로드·"안 받은 것만"이 받은 이미지를
+    // selectedImgs에서 직접 빼면 영상 행과 달리 파란 점·테두리·aria-checked가
+    // 선택된 채로 남아, 눌러도 첫 클릭은 표시가 안 바뀌는 것처럼 보인다
+    imgRows.forEach(({ b, check, u }) => {
+      const sel = selectedImgs.has(u);
+      if (b._on === sel) return;
+      b._on = sel;
+      b.style.cssText = rowCss(sel);
+      b.setAttribute("aria-checked", sel ? "true" : "false");
+      check.style.visibility = sel ? "visible" : "hidden";
+    });
     if (typeof selRow !== "undefined") {
       const eligible = list.map((_, i) => i).filter((i) => probeOk[i]);
       const all = (eligible.length > 0 || imgUrls.length > 0) &&
@@ -820,17 +993,8 @@
     }
     if (!panel._r) { if (list.length) syncPrimaryBtn(); else syncImgOnlyBtn(); } // 다운로드 중 이미지 선택이 버튼 문구를 덮지 않게. 영상 없으면 probe 완료 뒤에도 이미지 문구 유지
   };
-  const setImgsSelected = (on) => {
+  const setImgsSelected = (on) => { // 행 표시·버튼 문구는 호출 쪽 refreshSelection이 한곳에서 맞춤
     imgUrls.forEach((u) => { if (on) selectedImgs.add(u); else selectedImgs.delete(u); });
-    imgRows.forEach(({ b, check, u }) => {
-      const sel = selectedImgs.has(u);
-      if (b._on === sel) return;
-      b._on = sel;
-      b.style.cssText = rowCss(sel);
-      b.setAttribute("aria-checked", sel ? "true" : "false");
-      check.style.visibility = sel ? "visible" : "hidden";
-    });
-    syncImgAllBtn();
   };
   const selRow = el("button", pillCss, "전체 선택");
   selRow.onclick = () => {
@@ -855,7 +1019,7 @@
     try {
       const r = await fetch(c.u, { method: "HEAD", signal: ctrl.signal });
       if (r.ok) {
-        const headCl = +(r.headers.get("content-length") || 0);
+        const headCl = clVal(r.headers.get("content-length"));
         if (c.type === "FILE" && headCl > 0) sizeCache.set(c.u, Promise.resolve(headCl)); // 예상 용량 재확인 방지
         const ct = (r.headers.get("content-type") || "").toLowerCase();
         // 길이가 0이라고 답하면 형식만 보고 통과시키지 않고 본문 확인으로 넘긴다.
@@ -868,7 +1032,7 @@
         // application/mpeg·application/ogg·msvideo처럼 video/가 아닌 이름으로 답하는 서버도
         // 같은 기준으로 통과시킨다 (audio/mpeg 같은 오디오 표기는 그대로 제외)
         const okCt = !ct || /video|mpegurl|dash|octet-?stream|download|binary|mp4|webm|matroska|quicktime|avi|ogv|asf|f4v|3g2|divx|rmvb|realmedia|m2v|msvideo|application\/(?:x-)?(?:mpeg|ogg)\b|x-(?:mov|mkv|m4v|flv|ms-wmv|ms-asf|m2ts|mts|vob)/.test(ct);
-        const emptyHead = r.headers.get("content-length") === "0";
+        const emptyHead = /^0(,\s*0)*$/.test((r.headers.get("content-length") || "").trim()); // "0, 0" 중복 표기도 빈 파일
         if (okCt && !emptyHead) return true; // application/dash+xml은 DASH 표준 형식이라 허용 (본문 <MPD 검증은 받을 때 parseDash가 함)
         // FILE도 text/html·application/json 등으로 잘못 붙은 서버가 있어 그 경우만 본문 표식 확인으로 넘긴다
         // (실제 오류 본문이면 아래에서 걸러진다). 이미지 등 다른 형식은 그대로 제외해 영상으로 오인하지 않는다.
@@ -909,19 +1073,28 @@
         // 확인하면서 해상도를 찾으면 목록에 바로 갱신한다 (가장 큰 해상도 기준).
         // DASH는 속성 순서가 정해져 있지 않아 height가 먼저 오거나 작은따옴표·
         // maxWidth/maxHeight로 적힌 MPD는 해상도를 놓쳐 "확인 중"으로 남았다
-        // (parseDash areaOf와 같은 기준). 0×0 표기는 해상도가 아니므로 뺀다
+        // (parseDash areaOf와 같은 기준). 0×0 표기는 해상도가 아니므로 뺀다.
+        // RESOLUTION="1920×1080"·1920 x 1080처럼 따옴표·×·공백으로 적는 인코더도
+        // 있어, 변형 선택(parsePlaylist)과 같은 기준으로 읽는다. DASH width/height의
+        // "1,920" 천 단위 쉼표·"1920px" 표기도 변형 선택(parseDash dimVal)과 같이 읽는다.
+        // RESOLUTION="1,920x1,080"·1920px×1080px도 마찬가지라 표시·변형 선택 모두 읽는다
+        // (변형 선택에서 쉼표 표기를 그냥 찾으면 920x1로 오인해 면적이 작아진다)
         const dims = (c.type === "HLS"
-          ? [...head.matchAll(/RESOLUTION=(\d+)x(\d+)/gi)].map((m) => [+m[1], +m[2]])
-          : [...head.matchAll(/\b(?:max)?width\s*=\s*["'](\d+)["'][^>]*\b(?:max)?height\s*=\s*["'](\d+)["']/gi)]
-              .map((m) => [+m[1], +m[2]])
-              .concat([...head.matchAll(/\b(?:max)?height\s*=\s*["'](\d+)["'][^>]*\b(?:max)?width\s*=\s*["'](\d+)["']/gi)]
-                .map((m) => [+m[2], +m[1]])))
+          ? [...head.matchAll(/RESOLUTION\s*=\s*["']?(\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?\s*[x×*]\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?(?![\d,])/gi)]
+              .map((m) => [+m[1].replace(/,/g, ""), +m[2].replace(/,/g, "")])
+          : [...head.matchAll(/\b(?:max)?width\s*=\s*["'](\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?["'][^>]*\b(?:max)?height\s*=\s*["'](\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?["']/gi)]
+              .map((m) => [+m[1].replace(/,/g, ""), +m[2].replace(/,/g, "")])
+              .concat([...head.matchAll(/\b(?:max)?height\s*=\s*["'](\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?["'][^>]*\b(?:max)?width\s*=\s*["'](\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?["']/gi)]
+                .map((m) => [+m[2].replace(/,/g, ""), +m[1].replace(/,/g, "")])))
           .filter(([w, h]) => w > 0 && h > 0);
         if (dims.length && c._resEl) {
           const [w, h] = dims.sort((a, b) => b[0] * b[1] - a[0] * a[1])[0];
           c._resEl.textContent = `해상도 ${w}×${h}`;
         }
-        return c.type === "HLS" ? head.includes("#EXTM3U") : head.includes("<MPD");
+        // <mpd 소문자·<mpd:MPD 접두사 루트는 parseDash가 읽는데 후보 확인만 대문자
+        // <MPD를 봐서, 형식이 잘못 붙은 서버에선 목록에서 통째로 숨겨졌다 (parseDash와 같은 기준,
+        // 64KB 경계에서 루트 태그가 잘려도 확인은 통과시킨다)
+        return c.type === "HLS" ? /#extm3u/i.test(head) : /<(?:[A-Za-z_][\w.-]*:)?mpd(?:[\s>]|$)/i.test(head);
       }
       const low = head.trimStart().toLowerCase();
       // mp4·webm·mov·mkv는 마크업·JSON·플레이리스트 텍스트로 시작할 수 없다. API가
@@ -1021,8 +1194,9 @@
       refreshSelection();
     };
     b.tabIndex = 0; // div 행도 키보드(Enter/Space)로 선택 가능하게
-    b.onkeydown = (e) => {
-      if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); b.click(); }
+    b.onkeydown = (e) => { // 조합 중·수식 키 조합은 입력기/브라우저 몫이라 선택을 토글하지 않음 (탐색 표시와 같은 기준)
+      if ((e.key === "Enter" || e.key === " ") && !e.repeat && !e.isComposing &&
+          !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); b.click(); }
     };
     listEl.append(b);
     return b;
@@ -1050,7 +1224,24 @@
       r.style.display = "none";
       if (selected.has(i) && !panel._r) selected.delete(i);
     });
-    if (!panel._r) refreshSelection(); // 확인 뒤 전체 선택 문구·색을 실제 가능한 후보 기준으로 맞춤
+    if (!panel._r) {
+      const eligible = oks.filter(Boolean).length;
+      const focusLost = selBtnRow.contains(root.activeElement); // 빠지는 버튼에 포커스가 있으면 보이는 쪽으로 옮긴다
+      const primaryFocused = root.activeElement === primaryBtn; // 받을 게 없어 주 버튼이 꺼지면 그 포커스도 사라진다
+      refreshSelection(); // 확인 뒤 전체 선택 문구·색을 실제 가능한 후보 기준으로 맞춤
+      // 확인 뒤 항목이 1개 이하로 줄면 전체 선택 행이 항목 자체와 겹친다 (이미지가 빠질 때와 같은 기준)
+      if (eligible + imgUrls.length <= 1) selBtnRow.remove();
+      if ((focusLost && !selBtnRow.contains(root.activeElement)) ||
+          (primaryFocused && primaryBtn.disabled))
+        (miniOpen ? mini : primaryBtn.disabled ? closeBtn : primaryBtn).focus();
+      if (list.length && !eligible && !imgUrls.length &&
+          !/완료|실패|취소/.test(lastStatusTxt)) { // 최종 문구는 뒤늦은 확인이 덮지 않음
+        if (!emptyMsg) emptyMsg = el("div", `font-size:13px;color:${C.sub};padding:12px;text-align:center;box-sizing:border-box`,
+          "재생을 시작한 뒤 다시 눌러보세요.");
+        if (!emptyMsg.isConnected) listEl.append(emptyMsg);
+        setStatus("받을 수 있는 영상을 못 찾았어요", null, true); // 빈 목록에 전체 다운로드만 남기지 않음
+      }
+    }
   });
   rows.forEach((r) => { r.style.display = "none"; }); // 확인 전에는 숨김
 
@@ -1079,10 +1270,12 @@
     `flex:1;width:100%;min-width:0;${btnCss};background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font-size:15px`,
     list.length > 1 ? "전체 다운로드" : "다운로드"); // probe 끝나기 전에도 확정 문구로
   const syncPrimaryBtn = () => { // 주 버튼 문구·활성 상태를 한곳에서 맞춤
-    primaryBtn.textContent = !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
+    const noneLeft = probeDone && !probeOk.some(Boolean) && !imgUrls.length; // 확인 뒤 받을 게 하나도 없음
+    primaryBtn.textContent = noneLeft ? "받을 영상이 없어요" :
+      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
       selected.size + selectedImgs.size > 1 ? `다운로드 (${selected.size + selectedImgs.size}개)` :
       !selected.size && list.length > 1 ? "전체 다운로드" : "다운로드";
-    primaryBtn.disabled = !selected.size && !selectedImgs.size && list.length <= 1;
+    primaryBtn.disabled = noneLeft || (!selected.size && !selectedImgs.size && list.length <= 1);
     primaryBtn.style.opacity = primaryBtn.disabled ? ".45" : "1";
   };
   const queuedImgs = new Set(); // 다운로드에 넣은 이미지 (영상과 병렬로 저장)
@@ -1170,7 +1363,7 @@
       const r = await fetch(u, { signal: ts.signal });
       ts.headers(); // 헤더가 왔으면 본문은 걸리는 만큼, 취소 연결은 finally까지 유지
       if (!r.ok) throw 0;
-      const imgCl = +(r.headers.get("content-length") || 0);
+      const imgCl = clVal(r.headers.get("content-length"));
       if (imgCl > 0) jobEst("i:" + u, imgCl, true); // 이미지 예상 용량
       const buf = await readAll(r, (d) => { jobAddGot("i:" + u, d); jobReport(); }); // 본문이 중간에 멈추면 순차 저장이 영원히 막혀 뒤 이미지까지 못 받았다 (멈춤만 끊어 새 탭으로 넘김)
       if (!buf.byteLength) throw 0; // 빈 응답은 파일명 번호만 소모하지 않게
@@ -1302,6 +1495,9 @@
     }
     resetImgJob();
     if (own) {
+      barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리 (본 흐름과 동일, 안 하면 불확정 바가 다시 안 움직임)
+      barEl.style.transform = ""; barAnim = null;
+      setStatus("준비 중…", 0, true); // 본 흐름과 동일: 안 그러면 크기 확인·백그라운드 준비 동안 이전 완료 문구·초록 바가 그대로 남는다
       const waits = urls.map((u) => jobAddSized("i:" + u, u)); // 분모를 처음부터 전체 용량에 가깝게
       await startBackground();
       await jobPrefill(waits);
@@ -1320,7 +1516,8 @@
         pauseBtn.hidden = true;
         subRow.style.display = "none";
         closeBtn.style.display = "";
-        if (focusLost) closeBtn.focus();
+        // 접힌 상태면 닫기 버튼이 숨겨져 있어 축소 패널로 옮긴다 (본 흐름과 동일)
+        if (focusLost) (miniOpen ? mini : closeBtn).focus();
       }
     }
     return res;
@@ -1335,9 +1532,15 @@
     const thumbSet = new Set();
     const addThumb = (u) => { if (!u) return; try { const x = new URL(u, doc.baseURI); x.hash = ""; thumbSet.add(x.href); } catch {} };
     doc.querySelectorAll("video[poster]").forEach((v) => addThumb(v.poster));
-    ['meta[property="og:image" i]', 'meta[property="og:image:url" i]',
-      'meta[property="og:image:secure_url" i]', 'meta[name="twitter:image" i]',
-      'meta[name="twitter:image:src" i]'].forEach((sel) => addThumb((doc.querySelector(sel) || {}).content));
+    ['meta[property="og:image" i],meta[name="og:image" i]', 'meta[property="og:image:url" i],meta[name="og:image:url" i]',
+      'meta[property="og:image:secure_url" i],meta[name="og:image:secure_url" i]', 'meta[property="twitter:image" i],meta[name="twitter:image" i]',
+      'meta[property="twitter:image:src" i],meta[name="twitter:image:src" i]'].forEach((sel) =>
+      doc.querySelectorAll(sel).forEach((el) => addThumb(metaVal(el)))); // 여러 개 적힌 og:image 전부 제외 (썸네일 후보와 같은 기준)
+    // image_src 대표 이미지도 추출 제외 목록에 넣는다 (썸네일 후보와 같은 기준, img 추출 자체는 그대로)
+    doc.querySelectorAll('link[rel~="image_src" i][href]').forEach((el) => addThumb(el.href));
+    // thumbnailUrl 대표 이미지도 추출 제외 목록에 넣는다 (썸네일 후보와 같은 기준)
+    doc.querySelectorAll('[itemprop~="thumbnailUrl" i],[property~="thumbnailUrl" i],[property~="schema:thumbnailUrl" i]').forEach((el) => addThumb(schemaUrl(el)));
+    ldThumbs().forEach(addThumb); // JSON-LD 대표 이미지도 같은 기준
     const addUrl = (u) => { // 넣었으면 true: 가짜·광고 주소면 호출 쪽이 다음 후보를 시도한다
       if (!u || u.startsWith("data:")) return false;
       if (/banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return false;
@@ -1356,15 +1559,30 @@
       const parts = [];
       for (const t of ss.trim().split(/\s+/)) {
         if (t === ",") continue;
-        const d = t.match(/^(\d+(?:\.\d+)?)[wx](?:,(.*))?$/);
+        // h(높이) 설명자도 주소가 아니다. w와 함께 오면(400w 300h) 큰 쪽을 대표값으로
+        // 둬야 300h 같은 토큰이 가짜 주소 후보로 남아 진짜 후보를 밀어내지 않는다.
+        // .5x처럼 소수점 앞 0이 없는 배율도 설명자다 (안 그러면 ".5x,다음주소"가
+        // 가짜 후보가 돼 다음 설명자 값을 받아 진짜 후보를 밀어낸다)
+        // 400W·2X·300H처럼 대문자로 적는 생성기도 있어 대소문자를 가리지 않는다
+        // (안 그러면 설명자 토큰이 가짜 주소 후보가 되고 크기 비교가 0으로 동률이 돼
+        // 작은 이미지가 골라진다)
+        const d = t.match(/^(\d+(?:\.\d+)?|\.\d+)[wxh](?:,(.*))?$/i);
         if (d && parts.length) {
-          parts[parts.length - 1][1] = parseFloat(d[1]);
+          parts[parts.length - 1][1] = Math.max(parts[parts.length - 1][1], parseFloat(d[1]));
           if (d[2]) parts.push([d[2].replace(/,$/, ""), 0]); // "400w,다음주소"처럼 붙은 경우
         } else parts.push([t.replace(/,$/, ""), 0]);
       }
       // data: 자리표시자·가짜 스킴이 가장 큰 설명자를 달고 있으면 그걸 골라 addUrl에서
-      // 버려지고 뒤의 진짜 후보까지 잃는다. 받을 수 있는 후보 중에서만 가장 큰 것을 고른다
-      const real = parts.filter(([u]) => !/^(?:data|javascript|vbscript|about|chrome):/i.test(u));
+      // 버려지고 뒤의 진짜 후보까지 잃는다. 받을 수 있는 후보 중에서만 가장 큰 것을 고른다.
+      // 광고·로고 주소나 포스터·대표 이미지와 같은 주소, 풀 수 없는 주소도 마찬가지라
+      // addUrl과 같은 기준으로 미리 거른다 (안 그러면 그 후보 하나 때문에 srcset 전체를 잃음)
+      const real = parts.filter(([u]) => {
+        if (/^(?:data|javascript|vbscript|about|chrome):/i.test(u) ||
+            /banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return false;
+        try { const x = new URL(u, doc.baseURI || location.href);
+          if (/^(?:javascript|vbscript|data|about|chrome):$/.test(x.protocol)) return false;
+          x.hash = ""; return !thumbSet.has(x.href); } catch { return false; }
+      });
       real.sort((a, b) => b[1] - a[1]);
       return real.length ? real[0][0] : "";
     };
@@ -1396,17 +1614,27 @@
       if (im.getAttribute("aria-hidden") === "true" ||
         /^(presentation|none)$/i.test(im.getAttribute("role") || "")) return;
       if (!im.offsetWidth && !im.offsetHeight) return; // display:none 등 숨은 이미지는 보이는 것만 찾는 기준에서 제외
-      if ((im.naturalWidth === 300 && im.naturalHeight === 360) || (im.naturalWidth === 400 && im.naturalHeight === 300)) return; // 300×360·400×300 사진은 추출하지 않음 (사용자 지시)
       if (im.offsetWidth < 100 && im.offsetHeight < 100) return;
       if (im.closest("header,nav,footer") && im.offsetWidth < 300) return;
+      if ((im.naturalWidth === 300 && im.naturalHeight === 360) || (im.naturalWidth === 400 && im.naturalHeight === 300)) { // 300×360·400×300 사진은 추출하지 않음 (사용자 지시)
+        // 자리 표시자만 그 크기이고 진짜 주소가 data-*·srcset에 있으면 진짜 이미지를
+        // 함께 버리지 않는다. 실제 크기는 썸네일 확인에서 같은 기준으로 다시 검사한다
+        // (숨은·작게 표시·머리말 등 장식 제외를 먼저 거치는 것도 너무 작음·배너 비율
+        // 자리 표시자 처리와 동일 — 안 그러면 장식 이미지의 data-*까지 살려낸다)
+        for (const u of [...lazy, srcsetBest(im.srcset)])
+          if (u && u !== (im.currentSrc || im.src) && addUrl(u)) break;
+        return;
+      }
       const tooSmall = im.naturalWidth && (im.naturalWidth < 240 || im.naturalHeight < 120);
       const ratio = im.naturalWidth && im.naturalHeight ? im.naturalWidth / im.naturalHeight : 0;
       if (tooSmall || ratio > 4 || (ratio && ratio < .2)) { // 배너 비율 제외
         // 자리 표시자로 보일 때만 data-*를 살린다. 크게 표시되는데 원본이 작거나
-        // placeholder·흐린 미리보기면 뒤에 진짜 이미지가 있다 (실제 작은 아이콘·배너는 기존대로 제외)
-        const placeholder = im.naturalWidth < 200 && (!srcLow || srcLow.startsWith("data:") ||
-          im.naturalWidth <= 2 || im.offsetWidth >= 200 ||
-          /placeholder|blank|spinner|loading|transparent|lqip|blur/.test(srcLow));
+        // placeholder·흐린 미리보기면 뒤에 진짜 이미지가 있다 (실제 작은 아이콘·배너는 기존대로 제외).
+        // data:·자리 표시자 이름 같은 명시 신호는 너비 200 이상이어도 자리 표시자다
+        // (800×100 흐린 미리보기 등). 실제 파일이 작음·배너면 썸네일 확인에서 다시 제외된다
+        const placeholder = !srcLow || srcLow.startsWith("data:") || im.naturalWidth <= 2 ||
+          /placeholder|blank|spinner|loading|transparent|lqip|blur/.test(srcLow) ||
+          (im.naturalWidth < 200 && im.offsetWidth >= 200);
         if (placeholder) // 첫 후보가 가짜·광고 주소면 다음 후보로 넘어간다
           for (const u of [...lazy, srcsetBest(im.srcset)])
             if (u && u !== (im.currentSrc || im.src) && addUrl(u)) break;
@@ -1424,22 +1652,49 @@
       primaryBtn.disabled = !selectedImgs.size;
       primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
       primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
-      primaryBtn.onclick = async () => {
-        stampRun(); // 파일명 시간은 저장 버튼 누른 순간
+      primaryBtn.onclick = async (e) => {
+        if (panel._r || panel._choosing) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 저장이 겹침
+        stampRun(); // 파일명 시간은 확인·선택 대기가 아니라 저장 버튼 누른 순간
+        // 이미 받은 이미지가 섞인 재저장도 영상과 같은 선택을 거친다.
+        // 자동 저장은 받은 이미지를 미리 빼고 눌러서 여기 걸리지 않는다
+        const alreadyImgs = [...selectedImgs].filter((u) => histHas(u));
+        if (alreadyImgs.length) {
+          const choice = await askAlready();
+          if (choice === "cancel" || panel._r) return;
+          // 선택 행이 떠 있는 동안 새로 고른 받은 이미지도 "안 받은 것만"에서 뺀다 (행·전체 선택은 그동안 눌린다)
+          if (choice === "new") { [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); }); refreshSelection(); }
+          if (!selectedImgs.size) return; // 전부 받은 것만 골랐으면 빈 저장으로 완료 표시하지 않음
+        }
+        // 키보드 시작 판정은 본 흐름과 같이 선택 대기가 끝난 뒤에 한다. 누를 때 잡아 두면
+        // 대기 중 행 등으로 옮긴 포커스까지 시작 때 일시정지로 끌어온다 (선택 행을 키보드로
+        // 골랐으면 askAlready의 지연 이동이 실행 중 일시정지로 옮긴다)
+        const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 본 흐름과 동일: 키보드 시작이면 비활성화로 포커스가 사라짐
+        const closeFocused = root.activeElement === closeBtn; // 저장 시작 때 닫기가 숨겨져 그 포커스가 사라진다 (선택 행 대기 중 옮긴 경우 포함)
         primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
         primaryBtn.style.opacity = "1";
         primaryBtn.textContent = "저장 중…";
-        const r = await saveImgs([...selectedImgs]);
+        const saving = saveImgs([...selectedImgs]); // 일시정지 버튼을 띄우는 앞부분은 동기로 실행됨
+        if (keyboardStart || closeFocused) (miniOpen ? mini : pauseBtn).focus(); // 마우스·자동 시작은 건드리지 않음 (숨겨지는 닫기에 있던 포커스만 옮김)
+        const r = await saving;
         syncImgOnlyBtn();
         // 취소 후 일부만 저장됐거나 새 탭으로 넘어간 건 완료 문구·완료 알림으로 표시하지 않는다
-        setStatus(r.cancelled ? "취소했어요" + (r.saved ? ` · 이미지 ${r.saved}개 저장됨` : "")
+        setStatus(r.cancelled ? "취소했어요" + (r.saved ? ` · 이미지 ${r.saved}개 저장됨` : "") + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") // 취소해도 새 탭으로 열린 이미지는 직접 저장이 필요해 숨기지 않는다 (취소 무알림·회색 바 유지)
           : r.failed || r.opened
           ? `이미지 ${r.saved}개 저장` + (r.opened ? ` · ${r.opened}개는 새 탭에서 직접 저장` : "") + (r.failed ? ` · ${r.failed}개 실패` : "")
           : `완료 · 이미지 ${r.saved}개 저장`, r.failed || r.opened || r.cancelled ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
+        // 동영상 흐름과 같은 기준: 전부 저장되면 축소 패널로, 실패·새 탭·취소는
+        // 이유가 보이게 펼친다 (저장 중 스크롤로 접혔으면 축소 패널에 숨었다)
+        if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤 (본 흐름과 동일)
+        if (r.failed || r.opened || r.cancelled) expand(); else collapse();
+        // 접힌 채 저장하다 실패로 펼쳐지면 축소 패널에 있던 포커스가 사라진다 (본 흐름과 동일)
+        if (miniFocused) { miniFocused = false; if (!miniOpen) closeBtn.focus(); }
         panel._cleanup?.(); // 최종 문구가 미디어 바에 잠시 남게 한 뒤 정리 (동영상 흐름과 같은 방식)
       };
     };
     syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
+      // 받을 수 있는 영상이 하나도 없으면 전체 선택이 곧 이미지 전체 선택이라 겹친다
+      // (확인에서 전부 빠진 경우와 다운로드 실패로 행이 전부 숨겨진 경우 동일)
+      if (probeDone && (!probeOk.some(Boolean) || !rows.some((r) => r.style.display !== "none"))) imgAllBtn.remove();
       const all = imgUrls.length > 0 && imgUrls.every((u) => selectedImgs.has(u));
       imgAllBtn.textContent = all ? "이미지 전체 해제" : "이미지 전체 선택";
       imgAllBtn.style.background = all ? C.accent : C.accentBg;
@@ -1466,17 +1721,47 @@
         thumbCss + ";object-fit:cover;background:rgba(120,120,128,.25)");
       thumb.alt = "";
       thumb.loading = "lazy";
-      thumb.onerror = () => { // 진짜 이미지가 아니면 목록에서 제외
+      const dropImgRow = () => { // 진짜 이미지가 아니거나 제외 크기면 목록에서 제외
+        // 행 자체에 포커스가 있으면 지우는 순간 activeElement가 초기화돼
+        // 뒤에서 봐서는 알 수 없으므로 지우기 전에 잡아 둔다
+        const focusLost = root.activeElement === b || root.activeElement === imgAllBtn || root.activeElement === selRow;
+        const primaryFocused = root.activeElement === primaryBtn; // 마지막 선택이 빠지면 주 버튼이 꺼져 그 포커스도 사라진다
         b.remove();
         const at = imgUrls.indexOf(u);
-        if (at >= 0) imgUrls.splice(at, 1); // 전체 선택이 깨진 이미지를 다시 고르지 않게
-        // 이미 대기열에 넣은 뒤 깨진 경우도 빼야 깨진 이미지를 저장하려다
+        if (at >= 0) imgUrls.splice(at, 1); // 전체 선택이 빠진 이미지를 다시 고르지 않게
+        // 이미 대기열에 넣은 뒤 빠진 경우도 빼야 저장하려다
         // 새 탭으로 열거나 실패로 세지 않는다 (선택 해제 뒤에도 대기열은 남는 구조라 따로 지움)
         if (!imgNums.has(u) || removeQueuedImg(u)) queuedImgs.delete(u);
-        selectedImgs.delete(u); // 선택된 뒤 깨진 경우 버튼 개수·상태를 실제 선택과 맞춤
-        refreshSelection(); // 남은 이미지가 전부 선택 상태가 됐거나 전부 깨진 경우 문구·색 맞춤
+        selectedImgs.delete(u); // 선택된 뒤 빠진 경우 버튼 개수·상태를 실제 선택과 맞춤
+        refreshSelection(); // 남은 이미지가 전부 선택 상태가 됐거나 전부 빠진 경우 문구·색 맞춤
+        // 처음 붙일 때와 같은 기준: 이미지가 1개 이하면 이미지 전체 선택은 전체
+        // 선택과 겹치고, 항목이 1개 이하면 전체 선택 행 자체가 필요 없다.
+        // 확인 뒤에는 보이는 영상 행으로 센다. 다운로드 실패로 숨겨진 행까지
+        // 세면 이미지가 뒤늦게 빠진 뒤 보이는 항목이 1개뿐인데도 행이 남는다.
+        // display로 숨기면 펼칠 때 selBtnRow가 flex로 되살아나므로 행째 뺀다
+        if (imgUrls.length <= 1) imgAllBtn.remove();
+        if ((probeDone ? rows.filter((r) => r.style.display !== "none").length : list.length) + imgUrls.length <= 1) selBtnRow.remove();
         if (!list.length && !panel._r) syncImgOnlyBtn(); // refreshSelection이 덮은 주 버튼 문구를 이미지 기준으로 되돌림
+        // 영상이 확인에서 전부 빠진 뒤 이미지까지 빠지면 받을 게 하나도 없다 (영상 확인 뒤 정리와 같은 기준)
+        if (!imgUrls.length && !panel._r &&
+            (!list.length || (probeDone && !probeOk.some(Boolean))) &&
+            !/완료|실패|취소/.test(lastStatusTxt)) { // 최종 문구는 뒤늦은 썸네일 확인이 덮지 않음
+          if (!emptyMsg) emptyMsg = el("div", `font-size:13px;color:${C.sub};padding:12px;text-align:center;box-sizing:border-box`,
+            "재생을 시작한 뒤 다시 눌러보세요.");
+          if (!emptyMsg.isConnected) listEl.append(emptyMsg);
+          primaryBtn.textContent = list.length ? "받을 영상이 없어요" : "받을 이미지가 없어요";
+          primaryBtn.disabled = true;
+          primaryBtn.style.opacity = ".45";
+          setStatus(list.length ? "받을 수 있는 영상을 못 찾았어요" : "이미지를 찾지 못했어요", null, true); // 추출 때부터 없던 경우와 같은 안내
+        }
+        // 빠진 행·버튼에 포커스가 있었으면 보이는 쪽으로 옮긴다. 빈 목록 정리로
+        // 주 버튼이 비활성화된 뒤에 판단해야 옮긴 포커스가 다시 사라지지 않는다
+        if (panel.isConnected &&
+            ((focusLost && root.activeElement !== b && root.activeElement !== imgAllBtn && root.activeElement !== selRow) ||
+             (primaryFocused && primaryBtn.disabled)))
+          (miniOpen ? mini : panel._r ? pauseBtn : primaryBtn.disabled ? closeBtn : primaryBtn).focus();
       };
+      thumb.onerror = dropImgRow;
       thumb.src = u;
       const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
       // 표시 확장자도 저장과 같은 기준: 경로 끝을 먼저 보고, 없을 때만 쿼리·해시를 본다.
@@ -1494,7 +1779,13 @@
         (() => { const d = makeDoneEl(u); imgDoneEls.set(u, d); return d; })()
       );
       thumb.addEventListener("load", () => {
-        if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
+        // 지연 로딩이라 추출 때 원본 크기를 몰랐던 이미지도 썸네일이 읽히면
+        // 추출 때와 같은 제외 기준(300×360·400×300, 너무 작음, 배너 비율)으로
+        // 목록·대기열에서 뺀다. 자리 표시자 뒤의 실제 파일이 아이콘·배너인 경우다
+        const w = thumb.naturalWidth, h = thumb.naturalHeight;
+        if (w && h && ((w === 300 && h === 360) || (w === 400 && h === 300) ||
+            w < 240 || h < 120 || w / h > 4 || w / h < .2)) { dropImgRow(); return; }
+        if (w) resEl.textContent = `해상도 ${w}×${h}`;
       });
       b.append(check, thumb, meta);
       b.onclick = () => { // 다운로드 중에도 이미지 선택 가능
@@ -1510,8 +1801,9 @@
       b.tabIndex = 0;
       b.setAttribute("role", "checkbox");
       b.setAttribute("aria-checked", "false");
-      b.onkeydown = (e) => {
-        if ((e.key === "Enter" || e.key === " ") && !e.repeat) { e.preventDefault(); b.click(); }
+      b.onkeydown = (e) => { // 영상 행과 같은 기준: 조합 중·수식 키 조합은 선택을 토글하지 않음
+        if ((e.key === "Enter" || e.key === " ") && !e.repeat && !e.isComposing &&
+            !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); b.click(); }
       };
       imgRows.push({ b, check, u });
       listEl.append(b);
@@ -1547,12 +1839,69 @@
   const miniThumbs = el("span", "display:none;gap:6px;margin-top:5px;overflow:hidden;box-sizing:border-box"); // 썸네일 없으면 빈 여백이 남지 않게 숨김
   mini.append(miniRow, miniTrack, miniThumbs);
   card.append(mini);
-  let miniFocused = false;
+  let miniFocused = false, miniOpen = false; // miniOpen: 접힘/펼침 애니메이션 중에도 최종 상태 (포커스를 보이는 쪽으로 옮기기 위해)
   let choiceRow = null; // 이미 받은 항목 선택 행도 접힘/펼침에 함께 따라가게 (안 그러면 축소 패널 아래에 행이 남는다)
+  let miniChoicePrev = null; // 선택 행이 접힌 패널에 숨으면 축소 패널에 선택 필요를 표시하고 펼칠 때 원래 문구로 되돌린다
+  const markChoiceMini = () => {
+    if (miniChoicePrev !== null) return;
+    miniChoicePrev = miniPct.textContent;
+    miniPct.textContent = "↓ 선택 필요";
+    mini.setAttribute("aria-label", "다운로드 패널 펼치기 · 이미 받은 항목 선택 필요");
+  };
+  const clearChoiceMini = () => {
+    if (miniChoicePrev === null) return;
+    if (miniPct.textContent === "↓ 선택 필요") miniPct.textContent = miniChoicePrev; // 그사이 새 상태가 덮었으면 그 문구를 유지
+    miniChoicePrev = null;
+    if (mini._ariaTxt) mini.setAttribute("aria-label", "다운로드 패널 펼치기 · " + mini._ariaTxt);
+    else mini.removeAttribute("aria-label");
+  };
+  const askAlready = async () => { // 이미 받은 항목이 섞인 재다운로드 선택 (영상·이미지만 흐름 공통)
+    panel._choosing = true;
+    try {
+      return await new Promise((resolve) => {
+        const row = el("div", "display:flex;gap:8px;margin-top:8px;box-sizing:border-box");
+        const mk = (label, val) => {
+          const btn = el("button", `flex:1;${btnCss};font-size:15px;white-space:nowrap;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.accentBg};color:${C.accent}`, label); // 선택 행도 주버튼과 같은 15px, 줄바꿈 방지
+          // 키보드로 골랐으면 행이 사라지며 포커스가 없어지지 않게 보이는 버튼으로 옮긴다 (마우스는 건드리지 않음).
+          // 호출 쪽이 선택을 비우거나 다운로드를 시작하면 주 버튼이 비활성화되므로, 그 정리가 끝난 뒤에 판단한다
+          btn.onclick = (ev) => { choiceRow = null; row.remove(); if (!ev.detail) setTimeout(() => {
+            // 그사이 다른 곳으로 옮긴 포커스(행·닫기·호출 쪽이 옮긴 일시정지 등)는 끌어오지 않는다.
+            // 행이 사라져 포커스가 없어졌을 때만 보이는 버튼으로 옮긴다 (본·이미지만 흐름과 동일)
+            const ae = root.activeElement;
+            if (panel.isConnected && (!ae || !ae.isConnected))
+              (miniOpen ? mini : panel._r ? pauseBtn : primaryBtn.disabled ? closeBtn : primaryBtn).focus();
+          }, 0); resolve(val); };
+          return btn;
+        };
+        row.append(mk("안 받은 것만", "new"), mk("전체 다운로드", "all"), mk("취소", "cancel"));
+        // 확인을 기다리는 사이 스크롤로 접혔으면 행이 축소 패널 아래에 그대로 남는다.
+        // 펼칠 때 expand가 flex로 되살리므로 접힌 동안은 숨기고 선택 필요만 알린다
+        if (miniOpen) { row.style.display = "none"; markChoiceMini(); }
+        choiceRow = row;
+        card.insertBefore(row, actions);
+      });
+    } finally { panel._choosing = false; }
+  };
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
   // 접힘/펼침: 높이만 줄이면 내용이 순간 교체돼 스냅처럼 보인다.
   // 그래서 옛 내용과 미니 알약을 겹쳐 크로스페이드하면서 높이를 ease-in-out으로 잇는다.
   let morphing = false;
+  // 접힘/펼침 애니메이션(280ms) 중에 반대 전환이 필요해지면 버리지 않고 끝나면 마저 실행한다.
+  // 안 그러면 스크롤로 접는 중에 실패·부분 실패가 끝나도 펼침이 무시돼 이유·다시 받기 버튼이
+  // 축소 패널에 숨고, 펼치는 중에 전부 성공해도 접힘이 무시돼 완료 패널이 그대로 남는다
+  let morphPending = null, morphFocus = false; // morphFocus: 예약된 펼침 뒤 포커스를 보이는 버튼으로 옮길지
+  const runMorphPending = () => {
+    const pending = morphPending, focus = morphFocus;
+    morphPending = null; morphFocus = false;
+    if (!panel.isConnected) return; // 애니메이션 중 닫았으면 예약된 전환·포커스 이동을 닫힌 패널에서 실행하지 않는다
+    if (pending === "expand") {
+      expand();
+      // 펼침이 예약된 동안 호출 쪽 포커스 이동은 축소 패널을 향했으므로, 실제로 펼쳐지면
+      // 숨겨지는 축소 패널 대신 보이는 버튼으로 옮긴다 (선택 행이 있으면 그 첫 버튼,
+      // 다운로드 중이면 일시정지, 아니면 닫기). 선택 행 동안 주 버튼은 눌러도 막힌다
+      if (focus && !miniOpen) (choiceRow ? choiceRow.firstElementChild : panel._r ? pauseBtn : closeBtn).focus();
+    } else if (pending === "collapse") collapse();
+  };
   const morphTo = (to, fadeOut, fadeIn, done, dir = 1) => { // dir 1=축소, -1=확대 (이동 방향 반대)
     const from = panel.offsetHeight;
     if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate) { done(); return; }
@@ -1569,12 +1918,20 @@
       [...fadeOut, ...fadeIn].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel())); // fill:forwards 잔류 제거
       morphing = false;
       done();
+      runMorphPending(); // 애니메이션 중 예약된 반대 전환 마저 실행
     };
     a.onfinish = finish;
     a.oncancel = finish;
   };
   const expand = () => {
-    if (morphing || mini.style.display !== "block") return;
+    if (morphing) { // 접히는 중이면 버리지 않고 예약 (실패·부분 실패 펼침이 축소 패널에 숨지 않게)
+      morphPending = "expand";
+      if (root.activeElement === mini || miniFocused) morphFocus = true;
+      return;
+    }
+    if (mini.style.display !== "block") return;
+    miniOpen = false;
+    clearChoiceMini(); // 선택 행이 다시 보이므로 축소 패널 문구를 원래대로
     if (root.activeElement === mini) miniFocused = true;
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions, ...(choiceRow ? [choiceRow] : [])];
     const from = panel.offsetHeight;
@@ -1589,11 +1946,16 @@
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
     const done = () => {
+      // 애니메이션 중 탭으로 축소 패널에 옮긴 포커스는 숨기는 순간 사라지므로
+      // 보이는 쪽으로 옮긴다 (키보드 펼침·예약된 펼침의 기존 이동과 같은 대상)
+      const miniHadFocus = root.activeElement === mini;
       mini.style.display = "none";
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
       card.style.position = ""; card.style.transform = ""; card.style.transformOrigin = "";
       panel.style.height = ""; panel.style.overflow = "";
       morphing = false;
+      if (miniHadFocus && panel.isConnected)
+        (choiceRow ? choiceRow.firstElementChild : panel._r ? pauseBtn : primaryBtn.disabled ? closeBtn : primaryBtn).focus();
     };
     if (from === to || matchMedia("(prefers-reduced-motion: reduce)").matches || !card.animate) { done(); return; }
     morphing = true;
@@ -1609,12 +1971,16 @@
     const finish = () => {
       [...old, mini].forEach((e) => e.getAnimations && e.getAnimations().forEach((x) => x.cancel()));
       done();
+      runMorphPending(); // 애니메이션 중 예약된 반대 전환 마저 실행
     };
     a.onfinish = finish;
     a.oncancel = finish;
   };
   const collapse = () => {
-    if (morphing || mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
+    if (morphing) { morphPending = "collapse"; morphFocus = false; return; } // 펼치는 중이면 버리지 않고 예약 (전부 성공 접힘·스크롤 접힘)
+    if (mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
+    miniOpen = true;
+    if (choiceRow) markChoiceMini(); // 선택 행이 숨으면 축소 패널에 선택 필요를 남긴다
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions, ...(choiceRow ? [choiceRow] : [])];
     mini.style.display = "block";
     mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "8px";
@@ -1623,6 +1989,9 @@
     panel.style.opacity = ".92";
     const to = mini.offsetHeight + 16; // 미니 높이 + 축소 카드 위아래 패딩(8+8)
     morphTo(to, old.filter((e) => e !== progEl), [mini], () => {
+      // 접기 시작 때 축소 패널로 옮겼어도 애니메이션 중 탭으로 옛 내용에
+      // 옮긴 포커스는 숨기는 순간 사라지므로 축소 패널로 마저 옮긴다
+      if (panel.isConnected && old.some((e) => e.contains(root.activeElement))) mini.focus();
       old.forEach((e) => (e.style.display = "none"));
       card.style.padding = "8px 12px"; // 축소 상태는 위아래 여백을 줄인다 (morph 중 mini inset과 일치)
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
@@ -1631,7 +2000,11 @@
   };
   let miniTap = 0, miniTapTimer = null;
   mini.onclick = (e) => {
-    if (!e.detail) { expand(); miniFocused = false; pauseBtn.focus(); return; } // 키보드는 바로 펼침
+    if (!e.detail) { expand(); miniFocused = false;
+      // 키보드는 바로 펼침. 다운로드 중이 아니면 일시정지는 숨겨져 있어 포커스가 사라지므로
+      // 보이는 버튼으로 옮긴다 (선택 행이 있으면 그 첫 버튼 — 주 버튼은 선택 동안 눌러도
+      // 막히고 선택 행은 주 버튼보다 앞에 있어 탭으로 닿지 않는다. 주 버튼이 비활성이면 닫기)
+      (choiceRow ? choiceRow.firstElementChild : panel._r ? pauseBtn : primaryBtn.disabled ? closeBtn : primaryBtn).focus(); return; }
     const now = Date.now();
     if (now - miniTap < 350) { // 두 번 눌렀을 때만 확대
       clearTimeout(miniTapTimer); miniTap = 0;
@@ -1642,6 +2015,8 @@
     const { clientX: x, clientY: y } = e;
     miniTapTimer = setTimeout(() => { // 한 번 누르면 아래 페이지로 클릭 통과
       miniTap = 0;
+      // 기다리는 사이 완료·실패로 펼쳐졌거나 패널이 닫혔으면 뒤늦은 클릭을 보내지 않는다
+      if (!panel.isConnected || !miniOpen) return;
       panel.style.pointerEvents = "none";
       const under = doc.elementFromPoint(x, y);
       panel.style.pointerEvents = "";
@@ -1684,10 +2059,19 @@
       removeEventListener("keydown", onKey, true);
       return;
     }
-    // 다운로드 중·전체화면 중에는 Esc를 가로채지 않는다
-    if (e.key === "Escape" && !panel._r && !doc.fullscreenElement) panel.remove();
+    // 다운로드 중·전체화면 중에는 Esc를 가로채지 않는다. 사이트 입력 칸·편집 중·한글 조합
+    // 취소·수식 키 조합의 Esc도 그쪽 몫이라 패널을 닫지 않는다 (섀도우 DOM 안 입력 칸 포함)
+    const t = e.composedPath ? e.composedPath()[0] : e.target;
+    const editing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
+    if (e.key === "Escape" && !e.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !editing && !panel._r && !doc.fullscreenElement) { panel._stopMedia?.(); panel.remove(); } // 닫으면 남겨둔 미디어 바도 즉시 정리
   };
   addEventListener("keydown", onKey, true);
+  const onResize = () => { // 회전·창 크기 변경 뒤 드래그한 패널이 화면 밖에 남지 않게 (접힘/펼침·다운로드 중에도 같은 경계)
+    if (!panel.isConnected) { removeEventListener("resize", onResize); return; }
+    clampPanel();
+  };
+  addEventListener("resize", onResize);
 
   // 미디어 바: 무음 오디오가 만드는 미디어 세션 표시를 진행 상태로 바꾼다 (알림 권한 불필요).
   let mediaOn = false, lastMedia = 0, barAnim = null, lastFrac = null;
@@ -1698,13 +2082,16 @@
     lastMedia = now;
     try {
       const pct = frac != null ? Math.round(Math.min(100, Math.max(0, frac * 100))) : null;
+      const paused = txt === "일시정지됨"; // 패널만 일시정지고 미디어 바는 계속 "다운로드 중"이면 상태가 어긋난다
+      const ended = /^(완료|실패:|취소)/.test(txt) || /^이미지 \d+개 저장/.test(txt); // 완료·실패·취소(이미지만 부분 실패·새 탭 포함) 뒤에도 재생 중으로 보이면 안 된다
+      const retrying = /재시도 중/.test(txt); // 확대·축소 패널은 주황 재시도 문구인데 미디어 바 제목만 "다운로드 중"이면 같은 불일치
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: pct != null && pct < 100 ? `다운로드 중 ${pct}%` : txt,
+        title: pct != null && pct < 100 ? `${paused ? "일시정지됨" : retrying ? txt : "다운로드 중"} ${pct}%` : txt,
         artist: title,
         album: txt,
         artwork: thumbSrc ? [{ src: thumbSrc }] : [],
       });
-      navigator.mediaSession.playbackState = "playing";
+      navigator.mediaSession.playbackState = paused || ended ? "paused" : "playing"; // 재생 버튼을 누르면 play 핸들러가 다운로드를 재개한다 (종료 뒤 버튼은 실행 중 가드가 막음)
       if (pct != null) {
         // 재생 속도를 1로 두면 바가 숫자보다 혼자 앞서 올라간다. 속도를 0으로 고정하고
         // 위치만 실제 진행률로 갱신해 숫자와 바를 맞춘다 (0을 거부하면 아주 느린 속도로)
@@ -1740,16 +2127,28 @@
       if (sndOn) playDoneSound();
     }
     mediaBar(txt, frac, say || forceMedia); // 진행·완료·실패를 미디어 바에도 표시
-    const miniPctTxt = frac != null && frac >= 1 ? "↓ 완료" : frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 100%면 축소 패널에 완료라고 표시 // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
+    // 부분 실패·새 탭은 비율이 없어 첫 문구만 보면 축소 패널에 "완료"/"이미지 N개 저장"으로만 보여
+    // 실패 알림·빨간 바와 어긋난다. 스크롤로 접힌 뒤에도 일부 실패·새 탭 확인이 보이게 한다.
+    // 라이브 부분 저장은 비율이 1이라 "완료"로만 보여 전부 받은 줄 알게 되므로 같은 기준으로 표시한다
+    // (실패·새 탭이 함께 있으면 그쪽이 먼저다)
+    // 취소 뒤 일부가 저장돼도 첫 조각만 쓰면 "취소했어요"로만 보여 저장된 파일이 숨는다
+    // (본 흐름·다시 받기 "일부 저장됨", 이미지만 "이미지 N개 저장됨" 공통)
+    const miniPctTxt = /실패/.test(txt) && !txt.startsWith("실패") ? "↓ 일부 실패"
+      : /새 탭/.test(txt) ? "↓ 새 탭 확인"
+      : /라이브면/.test(txt) ? "↓ 라이브 부분"
+      : /^취소/.test(txt) && /저장됨/.test(txt) ? "↓ 취소 · 일부 저장"
+      : frac != null && frac >= 1 ? "↓ 완료" : frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%`
+      : "↓ " + txt.split(" · ")[0]; // 100%면 축소 패널에 완료라고 표시 // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     if (miniPctTxt !== lastMiniPct) { lastMiniPct = miniPctTxt; miniPct.textContent = miniPctTxt; }
     const retrying = /재시도/.test(txt);
+    const pausedMini = txt === "일시정지됨" && frac != null; // 축소 패널 큰 퍼센트 옆에도 일시정지 표시 (비율 없으면 큰 글자가 이미 "일시정지됨"이라 중복 안 함)
     const barColor = forcedColors ? "Highlight" // 고대비에선 상태색이 강제 팔레트에 묻히지 않게 (확대·축소 바 공통)
       : retrying ? "#ff9f0a" // 재시도 주황, 완료 초록, 실패(부분 실패 포함) 빨강, 취소 회색
       : /실패/.test(txt) ? C.danger
       : /^완료/.test(txt) && !/새 탭/.test(txt) ? "#30d158"
       : /^취소/.test(txt) ? C.sub : C.accent;
     if (barColor !== lastBarColor) { lastBarColor = barColor; barEl.style.background = barColor; miniBar.style.background = barColor; }
-    const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /(영상|이미지) \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
+    const miniParts = retrying || pausedMini ? [txt] : txt.split(" · ").filter((part) => /(영상|이미지) \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
       .sort((a, b) => (/^(영상|이미지) \d+\/\d+/.test(a) ? 3 : infoRank(a)) - (/^(영상|이미지) \d+\/\d+/.test(b) ? 3 : infoRank(b))); // 윗줄 남은 시간·속도, 아랫줄 받은 양·개수
     const miniKey = miniParts.join("\u0001");
     if (miniKey !== lastMiniKey) {
@@ -1757,7 +2156,7 @@
       const cells = [];
       miniParts.forEach((part, i) => {
         cells.push(el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box" +
-          (retrying ? ";grid-column:1/-1" : ""), part)); // 재시도 문구는 한 칸에 잘리지 않게 전체 너비
+          (retrying || pausedMini ? ";grid-column:1/-1" : ""), part)); // 재시도·일시정지 문구는 한 칸에 잘리지 않게 전체 너비
         if (i % 2 === 0 && miniParts[i + 1] !== undefined) cells.push(el("span", `color:${C.border};box-sizing:border-box`, "|")); // 열 구분
       });
       miniDetail.replaceChildren(...cells);
@@ -1778,7 +2177,11 @@
       barAnim = barEl.animate(
         [{ transform: "translateX(-100%)" }, { transform: "translateX(250%)" }],
         { duration: 1200, iterations: Infinity, easing: "ease-in-out" });
-    } else if ((frac != null || !panel._r) && barAnim) {
+    } else if ((frac != null || (!panel._r && !say)) && barAnim) {
+      // 최종 문구(취소·실패·부분 실패, frac 없음·say)는 바를 취소하지 않는다.
+      // 이미지만·다시 받기 흐름은 최종 문구 전에 panel._r가 꺼져 있어, 취소하면
+      // 진행 중이던 위치에 멈추는 확정 동작 대신 바가 왼쪽 40%로 튀었다.
+      // 멈춤(pause)은 각 흐름이 최종 문구 뒤에 본 흐름과 같은 방식으로 한다
       barAnim.cancel(); barAnim = null; barEl.style.transform = "";
     }
   };
@@ -1786,6 +2189,7 @@
   // 백그라운드 유지 구조(동영상·이미지 공통): WakeLock + 무음 오디오 keepalive + 미디어 바 + beforeunload 가드.
   // 정리는 panel._cleanup에 넣어 두고, 최종 문구를 미디어 바에 남긴 뒤 호출 쪽이 부른다
   const startBackground = async () => {
+    panel._stopMedia?.(); panel._stopMedia = null; // 이전 완료 문구·무음 오디오를 먼저 정리해야 사이트 원래 메타데이터를 제대로 복원·캡처한다
     let wakeLock = null, wakeStopped = false;
     // 재요청 때 이전 센티넬을 놓지 않으면 참조만 덮여 다운로드가 끝나도 화면이 계속 켜져 있고,
     // 정리 뒤 늦게 도착한 요청은 panel._r만 보면 다음 다운로드 중에 붙어 같은 일이 생긴다
@@ -1845,21 +2249,27 @@
       mediaOn = false;
       const token = (panel._mediaToken = (panel._mediaToken || 0) + 1);
       const stopMedia = () => {
+        if (panel._stopMedia === stopMedia) panel._stopMedia = null; // 닫기·재실행·새 다운로드가 먼저 정리했으면 타이머가 또 실행돼도 새 표시를 덮지 않게
         if (panel._mediaToken !== token) return; // 새 다운로드가 시작됐으면 건드리지 않음
-        if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; }
-        if (keepAliveUrl) URL.revokeObjectURL(keepAliveUrl);
+        if (keepAlive) { keepAlive.pause(); keepAlive.src = ""; keepAlive = null; }
+        if (keepAliveUrl) { URL.revokeObjectURL(keepAliveUrl); keepAliveUrl = null; }
         if (metadataSet && "mediaSession" in navigator) {
+          metadataSet = false;
           navigator.mediaSession.metadata = prevMetadata; // 사이트 원래 값 복원
           try { navigator.mediaSession.setActionHandler("pause", null); navigator.mediaSession.setActionHandler("play", null); } catch {}
+          try { navigator.mediaSession.playbackState = "none"; } catch {} // 일시정지·종료 표시가 사이트 원래 미디어에 남지 않게 브라우저 판단으로 되돌림
         }
       };
+      panel._stopMedia = stopMedia; // 패널 닫기·북마크릿 재실행·새 다운로드 시작 시 10초를 기다리지 않고 정리할 수 있게
       if (metadataSet) setTimeout(stopMedia, 10000); // 완료·실패 문구가 미디어 바에 잠시 남게
       else stopMedia();
     };
   };
   let failedAux = []; // 실패한 보조 트랙 작업 (다시 받기 버튼용, 실패했을 때만 버튼 표시)
-  retryBtn.onclick = async () => {
+  retryBtn.onclick = async (e) => {
     if (panel._r || !failedAux.length) return;
+    const keyboardStart = !e.detail && root.activeElement === retryBtn; // 본 흐름과 동일: 키보드 시작이면 버튼이 숨겨지며 포커스가 사라짐
+    const focusHidden = root.activeElement === closeBtn || root.activeElement === primaryBtn; // 시작 때 닫기는 숨겨지고 주 버튼은 꺼져 그 포커스도 사라진다
     const jobs = failedAux; failedAux = [];
     retryBtn.hidden = true;
     panel._r = true;
@@ -1875,17 +2285,21 @@
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
     pauseBtn.setAttribute("aria-pressed", "false");
-    setStatus("실패한 오디오/자막 받는 중…", 0, true);
+    if (keyboardStart || focusHidden) (miniOpen ? mini : pauseBtn).focus(); // 마우스 시작은 건드리지 않음 (숨겨지거나 꺼지는 버튼에 있던 포커스만 옮김)
+    setStatus("오디오/자막 다시 받는 중…", 0, true); // "실패한"을 넣으면 setStatus가 실패 알림(진동·소리)·빨간 바로 읽는다. 재시도는 무알림이 확정
     jobStart();
     jobs.forEach((job2, i) => jobAdd("aux:" + i, job2.est || 0));
-    let failed = 0;
+    // 보조 트랙 다시 받기도 본 다운로드와 같은 백그라운드 구조로 받는다.
+    // 없으면 앱 전환 시 페이지가 얼어 재시도가 끊기고 미디어 바·WakeLock도 없었다
+    await startBackground();
+    let failed = 0, saved = 0; // 취소해도 이미 저장된 트랙이 있으면 취소 문구에 알린다 (본·이미지만 흐름과 동일)
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
       const jobCtrl = new AbortController();
       const stopJob = () => jobCtrl.abort();
       if (controller.signal.aborted) jobCtrl.abort();
       else controller.signal.addEventListener("abort", stopJob, { once: true });
-      try { await downloadHls(job.segs, jobCtrl, job.suffix, job.cacheKey, "aux:" + i, job.est || 0); }
+      try { await downloadHls(job.segs, jobCtrl, job.suffix, job.cacheKey, "aux:" + i, job.est || 0); saved++; }
       catch {
         jobFail("aux:" + i);
         if (controller.signal.aborted) { failedAux.push(job, ...jobs.slice(i + 1)); break; }
@@ -1895,34 +2309,64 @@
     const cancelled = controller.signal.aborted;
     panel._r = false;
     controller = null;
+    const focusLost = root.activeElement === pauseBtn || root.activeElement === cancelBtn;
     cancelBtn.hidden = true;
     pauseBtn.hidden = true;
     subRow.style.display = "none";
     closeBtn.style.display = "";
     syncPrimaryBtn();
     if (failedAux.length) retryBtn.hidden = false; // 또 실패하면 버튼을 다시 띄운다
-    setStatus(cancelled ? "취소했어요" : failed ? "완료 · 오디오/자막 일부 실패" : "완료", failed || cancelled ? null : 1, true);
-    if (!failed && !cancelled) collapse();
+    setStatus(cancelled ? "취소했어요" + (saved ? " · 일부 저장됨" : "") : failed ? "완료 · 오디오/자막 일부 실패" : "완료", failed || cancelled ? null : 1, true);
+    if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤 (본 흐름과 동일)
+    // 다시 받기 중 스크롤로 접혔으면 실패·취소 이유와 버튼이 축소 패널에 숨는다
+    if (!failed && !cancelled) collapse(); else expand();
+    // 접히는 중에 실패·취소로 펼침이 예약되면, 일시정지·취소에서 옮긴 포커스가
+    // 축소 패널에 있다가 예약된 펼침이 그 패널을 숨기는 순간 다시 사라진다.
+    // 본 흐름 종료 정리와 같은 기준으로 펼침 뒤 보이는 버튼으로 마저 옮긴다
+    if ((focusLost || miniFocused) && miniOpen && morphPending === "expand") morphFocus = true;
+    // 숨겨지는 버튼·축소 패널에 포커스가 있으면 보이는 쪽으로 옮긴다 (본 흐름과 동일)
+    if (focusLost || miniFocused) (miniOpen ? mini : closeBtn).focus();
+    miniFocused = false;
+    panel._cleanup?.(); // 최종 문구가 미디어 바에 잠시 남게 한 뒤 정리 (본 흐름과 동일)
   };
   closeBtn.onclick = () => {
     if (controller) controller.abort();
+    panel._stopMedia?.(); // 닫으면 남겨둔 완료 문구·무음 오디오도 즉시 정리
     panel.remove();
   };
   cancelBtn.onclick = () => controller && controller.abort();
   pauseBtn.onclick = () => {
+    // 미디어 바 핸들러는 최종 문구를 남기려고 정리 뒤 10초간 살아 있다. 그때
+    // 재생/일시정지를 누르면 숨겨진 버튼이 눌려 완료·취소 문구가 일시정지/재개로
+    // 덮이므로 실행 중이 아니면 무시한다
+    if (!panel._r) return;
     panel._paused = !panel._paused;
     if (barAnim) { if (panel._paused) barAnim.pause(); else barAnim.play(); } // 전체 크기를 모르는 파일의 불확정 바도 일시정지 표시와 함께 멈춤
     pauseBtn.textContent = panel._paused ? "재개" : "일시정지";
     pauseBtn.setAttribute("aria-pressed", panel._paused ? "true" : "false");
-    if (panel._paused) setStatus("일시정지됨", null, true);
-    else announce("재개");
+    // 일시정지해도 진행 퍼센트는 그대로 둔다. null로 보내면 축소 패널 퍼센트와
+    // 진행 바 aria 값이 사라져 얼마나 받았는지 알 수 없었다 (크기를 모를 때만
+    // lastFrac가 null이라 불확정 바가 멈춘 채로 남는다)
+    if (panel._paused) setStatus("일시정지됨", lastFrac, true);
+    else { announce("재개"); jobReport(true); } // 다음 진행까지 "일시정지됨"이 남지 않게 바로 갱신
   };
 
   // ================= 다운로드 (원본 로직) =================
   const retryAfterMs = (v) => { // 429·503이 알려준 대기 시간을 존중하되 확정 상한 15초 안에서만
     if (!v) return 0;
+    // "5s"·"5000ms"·"1,5"처럼 단위·소수점 쉼표를 붙이는 서버도 있어 같은 값으로 읽는다.
+    // 못 읽으면 Date.parse가 엉뚱한 과거 날짜로 보거나 NaN이 돼 대기가 0으로 사라지고,
+    // 서버가 기다리라고 한 시간보다 먼저 재시도해 429를 다시 받는다 (상한·8번은 그대로)
+    const m = String(v).trim().match(/^([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?$/i);
+    if (m) {
+      const unit = (m[2] || "s").toLowerCase();
+      const mul = unit.startsWith("ms") || unit.startsWith("millisecond") ? 1 :
+        unit === "m" || unit.startsWith("min") ? 60000 : 1000;
+      const ms = Number(m[1].replace(",", ".")) * mul;
+      // 거대한 값은 곱하면 Infinity가 돼 대기가 0으로 사라진다. 상한으로 먼저 자른다
+      return ms === Infinity ? 15000 : Number.isFinite(ms) ? Math.max(0, Math.min(ms, 15000)) : 0;
+    }
     const secs = Number(v);
-    // 거대한 초 값은 1000을 곱하면 Infinity가 돼 대기가 0으로 사라진다. 상한으로 먼저 자른다
     const ms = secs === Infinity ? 15000 : Number.isFinite(secs) ? Math.min(secs, 15) * 1000 : Date.parse(v) - Date.now(); // 초 숫자 또는 HTTP 날짜
     return Number.isFinite(ms) ? Math.max(0, Math.min(ms, 15000)) : 0;
   };
@@ -1962,6 +2406,10 @@
         const waitMs = rangeRetry || formRetry ? 0 : Math.max(Math.min(1000 * 2 ** attempt, 15000), retryAfter); // 서버가 더 기다리라고 하면 그만큼 (최대 15초)
         for (let waited = 0; waited < waitMs && !ctrl.signal.aborted; waited += 200)
           await sleep(Math.min(200, waitMs - waited));
+        // 일시정지 중에 재시도 차례가 와도 새 연결을 열지 않는다. 안 그러면
+        // 패널은 "일시정지됨"인데 데이터만 계속 받아 일시정지가 이름뿐이었다
+        // (취소하면 바로 빠져나가고, 재시도 간격·8번 상한은 그대로)
+        while (panel._paused && !ctrl.signal.aborted) await sleep(200);
         if (ctrl.signal.aborted) fail("stop");
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
       }
@@ -1974,8 +2422,8 @@
       // 그대로 이어 붙인 파일이 조용히 손상된다. 416으로 던지면 fetchRetry가
       // 범위 헤더를 빼고 전체를 다시 받아 fetchBuf가 구간을 잘라낸다
       if (range && res.status === 206) {
-        const cr = (res.headers.get("content-range") || "").match(/^bytes\s+(\d+)-(\d+)\//i);
-        if (!cr || +cr[1] !== range[0] || +cr[2] !== range[1]) {
+        const cr = crParse(res.headers.get("content-range"));
+        if (!cr || cr[0] !== range[0] || cr[1] !== range[1]) {
           try { res.body?.cancel(); } catch {}
           fail("416");
         }
@@ -1983,7 +2431,7 @@
       // 받는 양을 실시간으로 세서 첫 세그먼트가 끝날 때까지 "준비 중"으로 멈춰 보이지 않게 한다.
       // 재시도하면 이미 센 양을 되돌려 이중으로 세지 않는다
       let counted = 0;
-      const totalLen = range ? range[1] - range[0] + 1 : +(res.headers.get("content-length") || 0);
+      const totalLen = range ? range[1] - range[0] + 1 : clVal(res.headers.get("content-length"));
       const count = (n) => { if (onBytes && n) { counted += n; onBytes(n, totalLen); } };
       // 구간 길이가 요청과 다르면(짧게 잘렸거나 더 길게 온 본문) 그대로 이어 붙인 파일이
       // 조용히 손상된다. 416으로 던지면 fetchRetry가 범위 없이 전체를 다시 받아 잘라낸다
@@ -2036,18 +2484,26 @@
     // 속성 목록을 따옴표 안까지 존중하며 읽는다. 정규식으로 찾으면 NAME="English,TYPE=SUBTITLES"처럼
     // 따옴표 값 안에 든 ,TYPE= 패턴이 진짜 TYPE을 가로채 엉뚱한 트랙을 고른다.
     // 이름은 통째로 비교해 AVERAGE-BANDWIDTH를 BANDWIDTH로 오인하지 않고, 소문자 이름(bandwidth=)도 받는다.
-    // URI=""처럼 빈 따옴표 값은 빈 값으로 읽어야 URI 없음 검사가 동작한다
+    // URI=""처럼 빈 따옴표 값은 빈 값으로 읽어야 URI 없음 검사가 동작한다.
+    // URI='audio.m3u8'처럼 작은따옴표로 감싸는 인코더도 있어 같은 기준으로 읽는다.
+    // 안 그러면 주소에 따옴표가 붙어 404가 나고, CODECS='avc1…,mp4a…'는 쉼표에서
+    // 잘려 muxed 판정이 빗나가며, LANGUAGE='ko'는 한국어 트랙으로 못 알아본다.
+    // 단 Director's처럼 값 중간에 든 작은따옴표는 감싼 게 아니므로 그대로 둔다
     let s = line.slice(line.indexOf(":") + 1);
     while (s) {
       s = s.replace(/^[\s,]+/, "");
       const eq = s.indexOf("=");
       if (eq < 0) break;
       if (s.slice(0, eq).includes(",")) { s = s.slice(s.indexOf(",") + 1); continue; } // = 없는 항목이 다음 속성을 삼키지 않게
-      const key = s.slice(0, eq).trim().toUpperCase();
+      // GROUP_ID·FRAME_RATE·AVERAGE_BANDWIDTH처럼 밑줄로 적는 인코더도 같은 기준으로 읽는다
+      // (못 읽으면 오디오 그룹 연결·최고 화질 판정·언어 선택이 빗나간다, 값은 그대로 둠)
+      const key = s.slice(0, eq).trim().toUpperCase().replace(/_/g, "-");
       s = s.slice(eq + 1).replace(/^\s+/, "");
       let val;
-      if (s.startsWith('"')) {
-        const end = s.indexOf('"', 1);
+      const q = s[0] === '"' ? '"' :
+        s[0] === "'" && /^'[^']*'\s*(,|$)/.test(s) ? "'" : "";
+      if (q) {
+        const end = s.indexOf(q, 1);
         val = end < 0 ? s.slice(1) : s.slice(1, end);
         s = end < 0 ? "" : s.slice(end + 1);
       } else {
@@ -2065,18 +2521,32 @@
   // DTS·TrueHD(mlpa) 오디오나 CEA 자막(c608)만 든 변형, wmv3·h264 표기 영상도 마찬가지다.
   // 안 그러면 오디오 전용 변형이 본편으로 뽑히거나 영상+오디오 변형이 오디오로 밀린다
   // 안 그러면 vp9+opus 변형이 오디오 전용으로 밀리거나 alac 전용 변형이 본편으로 뽑힌다
-  const vidCodecRe = /(avc|hvc|hev|dvh|dva|vp0|vp8|vp9|av01|mp4v|theora|h264|h265|wmv3|vc-?1|divx|prores|mjpeg)/i;
-  const audCodecRe = /(mp4a|ac-3|ec-3|eac3|ac3|opus|vorbis|flac|alac|aac|dts|mlpa|truehd|samr|sawb|lpcm|ipcm)/i;
+  // AC-4(ac-4)·MPEG-H(mha1·mhm1) 오디오도 마찬가지다. 빠지면 그 오디오 전용 변형이
+  // 영상 변형으로 뽑히거나, 소리까지 든 변형을 muxed로 못 봐 오디오를 중복으로 받는다
+  // VVC(vvc1·vvi1)·EVC(evc1)·AV2(av02)·H.266 영상도 마찬가지다. 빠지면 소리까지 든
+  // 변형이 오디오 전용으로 밀리고 muxed로 못 봐 오디오를 중복으로 받으며, DASH에서도
+  // 영상 종류로 못 알아본다
+  // WMA(wmav2)·MP3·Speex 오디오도 마찬가지다. 빠지면 그 오디오 전용 변형이 본편으로
+  // 뽑히거나, 소리까지 든 변형을 muxed로 못 봐 오디오를 중복으로 받는다
+  // H.263(s263·h263)·MPEG-2(mp2v)·Xvid 구형 영상도 마찬가지다. 빠지면 소리까지 든
+  // 변형이 오디오 전용으로 밀리고 muxed로 못 봐 오디오를 중복으로 받는다
+  const vidCodecRe = /(avc|hvc|hev|dvh|dva|vp0|vp8|vp9|av01|av02|vvc|vvi|evc|mp4v|mp2v|theora|h264|h265|h266|s263|h263|wmv3|vc-?1|divx|xvid|prores|mjpeg)/i;
+  const audCodecRe = /(mp4a|ac-3|ec-3|eac3|ac3|ac-?4|mha|mhm|opus|vorbis|flac|alac|aac|dts|mlpa|truehd|samr|sawb|lpcm|ipcm|wma|mp3|speex)/i;
   const nonVideoCodecs = (codecs) => !!codecs && !vidCodecRe.test(codecs) &&
     (audCodecRe.test(codecs) || /(wvtt|stpp|tx3g|c608|c708)/i.test(codecs));
   const parseRange = (v, prevEnd) => {
     // 길이가 숫자가 아니면 범위 끝이 NaN이 돼 깨진 Range 헤더를 보낸다. 유효한 양의 정수
-    // 길이·오프셋일 때만 범위를 쓰고, 아니면 범위 없이 전체를 받게 null을 돌려준다
-    const [lenS, offS] = String(v).trim().split("@");
-    if (!/^\d+$/.test(lenS) || (offS != null && !/^\d+$/.test(offS))) return null;
-    const len = +lenS;
+    // 길이·오프셋일 때만 범위를 쓰고, 아니면 범위 없이 전체를 받게 null을 돌려준다.
+    // "1,000@2,000" 천 단위 쉼표 표기도 같은 기준으로 읽는다 (못 읽으면 구간마다
+    // 파일 전체를 받아 이어 붙인 파일이 깨진다, 깨진 쉼표는 기존대로 null)
+    // "1,000 @ 2,000"처럼 @ 앞뒤 공백을 두는 인코더도 같은 기준으로 읽는다
+    // (못 읽으면 구간마다 파일 전체를 받아 이어 붙인 파일이 깨진다)
+    const [lenS, offS] = String(v).trim().split("@").map((x) => x.trim());
+    const numRe = /^(?:\d{1,3}(?:,\d{3})+|\d+)$/;
+    if (!numRe.test(lenS) || (offS != null && !numRe.test(offS))) return null;
+    const len = +lenS.replace(/,/g, "");
     if (!Number.isSafeInteger(len) || len <= 0) return null;
-    const start = offS != null ? +offS : prevEnd || 0; // 명시적 @0을 오프셋 없음으로 오인해 이전 끝에서 이어받지 않게
+    const start = offS != null ? +offS.replace(/,/g, "") : prevEnd || 0; // 명시적 @0을 오프셋 없음으로 오인해 이전 끝에서 이어받지 않게
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(start + len - 1)) return null; // 거대한 오프셋은 Infinity가 돼 깨진 Range 헤더를 보낸다
     return [start, start + len - 1];
   };
@@ -2120,8 +2590,31 @@
     hr: "hrv", sk: "slk|slo", sl: "slv", lt: "lit", lv: "lav", et: "est", hu: "hun", ro: "ron|rum",
     ca: "cat", eu: "eus|baq", gl: "glg", af: "afr", sq: "sqi|alb", hy: "hye|arm", ka: "kat|geo",
     mn: "mon", ps: "pus", ku: "kur", yi: "yid" };
+  // LANGUAGE·lang에 코드 대신 "Korean"·"한국어"·"English (US)"처럼 언어 이름을
+  // 적거나, 코드 없이 NAME·Label에만 언어를 적는 인코더도 있다. 이름도 코드와
+  // 같은 언어로 보지 않으면 한국어 트랙이 있는데도 엉뚱한 언어를 받는다
+  const langName = { korean: "ko", "한국어": "ko", english: "en", "영어": "en", japanese: "ja", "일본어": "ja",
+    chinese: "zh", mandarin: "zh", "중국어": "zh", "simplified chinese": "zh", "traditional chinese": "zh",
+    spanish: "es", french: "fr", german: "de", portuguese: "pt", "brazilian portuguese": "pt",
+    russian: "ru", italian: "it", arabic: "ar", hindi: "hi", vietnamese: "vi", thai: "th",
+    indonesian: "id", malay: "ms", filipino: "tl", tagalog: "tl", ukrainian: "uk", dutch: "nl",
+    swedish: "sv", danish: "da", finnish: "fi", norwegian: "no", polish: "pl", czech: "cs",
+    greek: "el", hebrew: "he", persian: "fa", urdu: "ur", bengali: "bn", tamil: "ta",
+    telugu: "te", malayalam: "ml", kannada: "kn", marathi: "mr", punjabi: "pa", gujarati: "gu",
+    burmese: "my", khmer: "km", lao: "lo", nepali: "ne", sinhala: "si", swahili: "sw",
+    amharic: "am", azerbaijani: "az", kazakh: "kk", uzbek: "uz", bulgarian: "bg", serbian: "sr",
+    croatian: "hr", slovak: "sk", slovenian: "sl", lithuanian: "lt", latvian: "lv", estonian: "et",
+    hungarian: "hu", romanian: "ro", catalan: "ca", basque: "eu", galician: "gl", afrikaans: "af",
+    albanian: "sq", armenian: "hy", georgian: "ka", mongolian: "mn", pashto: "ps", kurdish: "ku",
+    yiddish: "yi" };
   const normLang = (v) => {
-    const t = ((v || "").split(/[-_]/)[0] || "").toLowerCase();
+    // "English (US)"·"Korean [Stereo]"의 괄호 뒤 설명은 언어가 아니고,
+    // "Korean 5.1"처럼 이름 뒤에 채널 표기가 붙어도 첫 단어가 언어다
+    const full = String(v || "").trim().toLowerCase().replace(/\s*[([][^)\]]*[)\]]\s*$/, "").trim();
+    if (langName[full]) return langName[full];
+    const first = full.split(/\s+/)[0] || "";
+    if (langName[first]) return langName[first];
+    const t = (first.split(/[-_]/)[0] || "");
     // nb·nn은 no의 하위 표기, iw·in·ji는 옛 2글자 코드라 같은 언어로 본다
     const alias = t === "nb" || t === "nn" ? "no" : t === "iw" ? "he" : t === "in" ? "id" : t === "ji" ? "yi" : null;
     return alias || Object.keys(lang3).find((k) => lang3[k].split("|").includes(t)) || t;
@@ -2152,8 +2645,13 @@
     if (!Number.isFinite(i)) return 0;
     const want = prefPairs[i][1];
     if (!want.length) return 0;
-    const got = String(v || "").toLowerCase().split(/[-_]/).slice(1);
-    if (!got.length) return 1;
+    // 이름 표기의 변형("Brazilian Portuguese"·"Simplified Chinese")도 지역·문자
+    // 코드와 같은 변형으로 본다 (안 그러면 변형 없는 쪽에 밀린다)
+    const words = String(v || "").toLowerCase().split(/[-_\s()[\]]+/).filter(Boolean);
+    const variant = { brazilian: "br", brazil: "br", simplified: "hans", traditional: "hant", taiwan: "tw" };
+    const got = [...words.slice(1).map((g) => variant[g] || g),
+      ...words.filter((g) => variant[g]).map((g) => variant[g])];
+    if (!got.length || (got.length === 1 && langName[got[0]])) return 1;
     const script = (s) => s.find((x) => /^[a-z]{4}$/.test(x));
     if (script(want) && script(got)) return script(want) === script(got) ? 0 : 2;
     return got.some((g) => want.includes(g)) ? 0 : 2;
@@ -2163,10 +2661,113 @@
   // 먼저 적혔을 때 그걸 받으므로, HLS·DASH 같은 기준으로 부분 트랙으로 본다
   // (부분 오디오·자막은 일반 트랙이 없어도 받지 않는다)
   const partialName = (v) => /\b(sdh|forced|commentary|karaoke|captions?)\b|\[cc\]|\(cc\)|audio description|descriptive (audio|video)|described video|enhanced dialogue|dialogue boost|sign language|화면해설|코멘터리|청각장애인|수어/i.test(v || "");
+  // CHANNELS·AudioChannelConfiguration의 "5.1/JOC"·"7.1" 표기는 실제 채널이 6·8개다.
+  // parseInt로 읽으면 5·7이 돼 "6"으로 적힌 같은 5.1보다 채널이 적다고 밀리고,
+  // Atmos(JOC) 트랙이 일반 5.1에 진다. "2.0"(스테레오)·"5.1.2"(높이 채널 포함)처럼
+  // LFE가 0이거나 높이 채널이 붙은 표기도 0으로 읽으면 같은 언어에서 밀리므로,
+  // 귀·LFE·높이 채널을 합쳐 센다. HLS·DASH 같은 기준으로 실제 채널 수를 센다.
+  // "5,1"·"7,1/JOC" 소수점 쉼표 표기도 같은 값이라 구분자를 쉼표로 적어도 센다
+  // (둘째 자리는 LFE 0/1뿐이라 천 단위 쉼표와 겹치지 않는다)
+  const chVal = (v) => {
+    const s = String(v || "").trim().split("/")[0].trim();
+    if (/^\d+$/.test(s)) return +s;
+    const m = s.match(/^(\d+)[.,]([01])(?:[.,](\d+))?$/);
+    return m ? +m[1] + +m[2] + (+m[3] || 0) : 0;
+  };
+  // FRAME-RATE·frameRate의 30000/1001(29.97)·60000/1001 분수 표기는 숫자로 바로
+  // 바꾸면 NaN이 돼 0으로 읽히고, 대역폭·해상도 동률에서 먼저 적힌 낮은 프레임이
+  // 최고 화질로 뽑힌다. "59.94fps"·"60 fps" 단위 표기와 "29,97" 소수점 쉼표도
+  // 같은 이유로 0이 되므로, HLS·DASH 같은 기준으로 함께 읽는다 (깨진 값은 0)
+  const frVal = (v) => {
+    let t = String(v || "").trim().replace(/\s*(fps|hz)$/i, "");
+    if (/^\d+,\d+$/.test(t)) t = t.replace(",", "."); // 소수점 쉼표만 (분수 안 쉼표는 그대로 둬 깨진 값으로)
+    const p = t.split("/");
+    if (p.length > 2) return 0;
+    const n = Number(p[0]), d = p.length > 1 ? Number(p[1]) : 1;
+    const fr = n / d;
+    return n > 0 && d > 0 && Number.isFinite(fr) ? fr : 0;
+  };
+  // BANDWIDTH·bandwidth에 "5,000,000" 천 단위 쉼표나 "5000kbps"·"5M" 단위를 붙이는
+  // 인코더는 숫자로 바로 바꾸면 NaN이 돼 0으로 읽히고, 해상도까지 없거나 동률이면
+  // 먼저 적힌 저화질이 최고 화질로 뽑힌다. HLS·DASH 같은 기준으로 읽는다 (깨진 값은 0).
+  // "5,5Mbps"·"0,8M" 소수점 쉼표도 단위가 있을 때만 읽는다 (소수 부분 1~2자리라
+  // 천 단위 쉼표와 겹치지 않고, 단위 없는 "5,5"는 깨진 값으로 기존대로 0)
+  const bwVal = (v) => {
+    let t = String(v || "").trim();
+    if (t.includes(",")) {
+      if (/^\d{1,3}(,\d{3})+(\.\d+)?\s*(gbps|mbps|kbps|bps|g|m|k)?$/i.test(t)) t = t.replace(/,/g, "");
+      else if (/^\d+,\d{1,2}\s*(gbps|mbps|kbps|bps|g|m|k)$/i.test(t)) t = t.replace(",", ".");
+      else return 0;
+    }
+    const m = t.match(/^(\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(gbps|mbps|kbps|bps|g|m|k)?$/i);
+    if (!m) return 0;
+    const unit = (m[2] || "").toLowerCase();
+    const mul = unit.startsWith("g") ? 1e9 : unit.startsWith("m") ? 1e6 : unit.startsWith("k") ? 1e3 : 1;
+    const bw = +m[1] * mul;
+    return Number.isFinite(bw) && bw > 0 ? bw : 0;
+  };
+  // audioSamplingRate에 "48,000" 천 단위 쉼표나 "48kHz"·"44.1k" 단위를 붙이는
+  // 인코더는 쉼표에서 쪼개면 48로, 숫자로 바로 바꾸면 NaN이 돼 0으로 읽히고,
+  // 대역폭·채널 수 동률에서 44100 트랙에 밀린다. BANDWIDTH와 같은 기준으로
+  // 읽되, 목록 표기("44100 48000"·"44100,48000")는 가장 큰 값을 쓴다 (깨진 값은 0)
+  const srVal = (v) => {
+    const one = (t) => {
+      if (t.includes(",")) {
+        if (/^\d{1,3}(,\d{3})+(\.\d+)?(khz|hz|k)?$/i.test(t)) t = t.replace(/,/g, "");
+        else if (/^\d+,\d{1,2}(khz|k)$/i.test(t)) t = t.replace(",", "."); // "44,1kHz" 소수점 쉼표 (소수 1~2자리라 천 단위와 안 겹침)
+        else return 0;
+      }
+      const m = t.match(/^(\d+(?:\.\d+)?)(khz|hz|k)?$/i);
+      if (!m) return 0;
+      const sr = +m[1] * ((m[2] || "").toLowerCase().startsWith("k") ? 1e3 : 1);
+      return Number.isFinite(sr) && sr > 0 ? sr : 0;
+    };
+    // "48 kHz"처럼 단위 앞에 공백이 있어도 한 값으로 본다
+    const toks = String(v || "").trim().replace(/(\d)\s+(khz|hz)\b/gi, "$1$2").split(/[\s;]+/).filter(Boolean);
+    // 천 단위 쉼표가 아닌 쉼표는 목록 구분자다 ("44100,48000"). 단, "44,1kHz"처럼
+    // 소수점 쉼표로 보이는 값은 쪼개면 44와 1000이 돼 엉뚱하므로 한 값으로 읽는다
+    const vals = toks.flatMap((t) => /^\d{1,3}(,\d{3})+(\.\d+)?(khz|hz|k)?$/i.test(t) ? [one(t)]
+      : /^\d+,\d{1,2}(khz|k)$/i.test(t) ? [one(t)] : t.split(",").map(one));
+    return vals.length ? Math.max(...vals) : 0;
+  };
+  // DASH width/height에 "1,920" 천 단위 쉼표나 "1920px" 단위를 붙이는 인코더는
+  // 숫자로 바로 바꾸면 NaN이 돼 면적이 0으로 읽히고, 대역폭이 없거나 동률이면
+  // 먼저 적힌 저화질이 최고 화질로 뽑힌다. 목록 해상도 표시(probe)와 같은
+  // 기준으로 읽는다 (음수·깨진 값은 0이라 AdaptationSet 값으로 폴백한다)
+  const dimVal = (v) => {
+    const m = String(v || "").trim().match(/^(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(px)?$/i);
+    if (!m) return 0;
+    const d = +(m[1].replace(/,/g, "") + (m[2] || ""));
+    return Number.isFinite(d) && d > 0 ? d : 0;
+  };
+  // DASH SegmentTemplate·SegmentTimeline 숫자에 "90,000"(timescale)·"180,180"
+  // (duration)처럼 천 단위 쉼표를 붙이는 인코더는 숫자로 바로 바꾸면 NaN이 돼
+  // duration이면 트랙이 통째로 빠지고, timescale이면 1로 폴백돼 세그먼트 수와
+  // $Time$이 틀어진다. BANDWIDTH·width 쉼표 표기와 같은 기준으로 읽되, 쉼표가
+  // 없는 값은 기존 Number 변환 그대로 둔다 (빈 값 0·음수·Infinity 판정은 호출 쪽)
+  const commaNum = (v) => {
+    const s = String(v ?? "").trim();
+    return /^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, "")) : Number(v);
+  };
+  // 태그 이름만 대문자로 맞춘다. 속성 이름·열거형 값은 이미 대소문자를 가리지 않는데
+  // 태그(#ext-x-key·#extinf·#ext-x-endlist 등)만 소문자면 키를 못 봐 암호화된 조각을
+  // 그대로 저장하거나 라이브로 오인했다. 주소·속성값은 대소문자가 의미 있어 그대로 둔다
+  const hlsLines = (text) => text.split(/\s*\n\s*/).filter(Boolean)
+    .map((l) => l.replace(/^#ext(?:-x(?:-[a-z0-9]+)*|m3u|inf)(?=[:\s]|$)/i, (m) => m.toUpperCase()));
+  // EXTINF 길이를 "6,006" 소수점 쉼표로 적는 인코더는 parseFloat가 쉼표에서 끊어
+  // 6으로 읽고, 예상 용량(대역폭×길이)이 실제보다 작아져 퍼센트 기준이 틀어진다.
+  // FRAME-RATE "29,97"·DASH 기간 "PT1,5M" 소수점 쉼표와 같은 기준으로 읽는다.
+  // 제목 구분 쉼표 뒤에 숫자가 아닌 제목이 오면("10,제목") 기존대로 정수 길이만 읽는다
+  const extinfVal = (line) => {
+    const s = line.slice(8);
+    const m = s.match(/^\s*(\d+),(\d+)(?=\s*(?:,|$))/);
+    const d = m ? +`${m[1]}.${m[2]}` : parseFloat(s);
+    return Number.isFinite(d) && d > 0 ? d : 0;
+  };
   async function parsePlaylist(url, ctrl, depth = 0, parentVars = {}) {
     const text = await fetchText(url, ctrl);
-    if (!text.includes("EXTM3U")) fail("bad");
-    const lines = text.split(/\s*\n\s*/).filter(Boolean);
+    const lines = hlsLines(text);
+    if (!lines.some((l) => l.startsWith("#EXTM3U"))) fail("bad");
     const is = (line, tag) => line.startsWith("#EXT-X-" + tag);
     // EXT-X-DEFINE 변수({$이름})를 URI에 치환하지 않으면 글자 그대로 요청해 404가 난다.
     // 마스터에서 정의한 변수는 변형 플레이리스트가 IMPORT로 가져오고, QUERYPARAM은 주소 쿼리에서 읽는다
@@ -2182,7 +2783,7 @@
     }
     const sub = (v) => v == null ? v :
       v.replace(/\{\$([\w-]+)\}/g, (m, n) => n in vars ? vars[n] : m); // 모르는 변수는 그대로 둠
-    if (text.includes("#EXT-X-STREAM-INF")) {
+    if (lines.some((l) => is(l, "STREAM-INF"))) {
       if (depth > 3) fail("bad");
       const media = [];
       for (const line of lines) {
@@ -2191,12 +2792,13 @@
         media.push({ type: (attr(line, "TYPE") || "").toUpperCase(), group: attr(line, "GROUP-ID"),
           uri: abs(sub(attr(line, "URI")), url),
           // LANGUAGE 없이 ASSOC-LANGUAGE에만 언어를 적는 인코더도 있어 함께 본다 (없으면 언어 일치 선택이 빗나간다)
-          lang: attr(line, "LANGUAGE") || attr(line, "ASSOC-LANGUAGE"),
+          // 둘 다 없고 NAME에만 "한국어"·"Korean"으로 적는 경우도 같은 기준으로 본다
+          lang: attr(line, "LANGUAGE") || attr(line, "ASSOC-LANGUAGE") || attr(line, "NAME"),
           def: (attr(line, "DEFAULT") || "").toUpperCase() === "YES",
           auto: (attr(line, "AUTOSELECT") || "").toUpperCase() === "YES",
           // 같은 언어·DEFAULT 조건이면 채널 많은 오디오(5.1 등)가 최고 품질이다.
           // CHANNELS를 안 보면 먼저 적힌 스테레오가 5.1을 이긴다 ("6/JOC"처럼 적히기도 함)
-          ch: Math.max(0, parseInt(attr(line, "CHANNELS")) || 0),
+          ch: chVal(attr(line, "CHANNELS")),
           // FORCED 자막은 외국어 대사만 든 부분 자막이고, 화면해설 오디오는 해설이
           // 섞인 트랙이라 본편 보조 트랙으로 받으면 안 된다. 소리 설명까지 든
           // SDH 자막(describes-music-and-sound·transcribes-spoken-dialog만 적힌 경우 포함)도
@@ -2235,18 +2837,16 @@
       const variants = []; // 최고 화질부터 정렬해 두고, 그 변형 목록이 깨졌으면 다음 변형으로 넘어간다
       lines.forEach((line, idx) => {
         if (!is(line, "STREAM-INF")) return;
-        const bwRaw = +attr(line, "BANDWIDTH");
-        const avgRaw = +attr(line, "AVERAGE-BANDWIDTH");
+        const bwRaw = bwVal(attr(line, "BANDWIDTH")); // "5,000,000"·"5000kbps" 표기 포함
+        const avgRaw = bwVal(attr(line, "AVERAGE-BANDWIDTH"));
         // 음수 BANDWIDTH면 유일한 변형도 bestBw(-1)를 못 넘어 통째로 빠진다.
         // BANDWIDTH 없이 AVERAGE-BANDWIDTH만 적는 인코더는 전부 0이 돼 해상도까지 없으면
         // 첫 변형(보통 저화질)이 최고 화질로 뽑혔다. 없을 때만 평균값으로 대신 비교한다
-        const bw = Number.isFinite(bwRaw) && bwRaw > 0 ? bwRaw
-          : Number.isFinite(avgRaw) && avgRaw > 0 ? avgRaw : 0;
-        const res = (attr(line, "RESOLUTION") || "").match(/(\d+)x(\d+)/i); // 1920X1080처럼 대문자 X인 인코더도
-        const areaRaw = res ? +res[1] * +res[2] : 0; // BANDWIDTH 없거나 동률이면 해상도 면적으로 최고 화질 판정
+        const bw = bwRaw || avgRaw; // bwVal이 음수·깨진 값을 0으로 거른다
+        const res = (attr(line, "RESOLUTION") || "").match(/^\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?\s*[x×*]\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\s*px)?(?![\d,])/i); // 1920X1080·1920×1080·공백·"1,920x1,080"·px 표기 인코더도 (목록 해상도 표시와 같은 기준, "19,20x1080" 같은 깨진 쉼표는 부분 일치로 새지 않게 처음부터 읽음)
+        const areaRaw = res ? +res[1].replace(/,/g, "") * +res[2].replace(/,/g, "") : 0; // BANDWIDTH 없거나 동률이면 해상도 면적으로 최고 화질 판정
         const area = Number.isFinite(areaRaw) ? areaRaw : 0; // 거대한 해상도는 Infinity 면적이 돼 이후 변형과 비교가 깨진다 (DASH areaOf와 같은 기준)
-        const frRaw = +attr(line, "FRAME-RATE"); // 대역폭·해상도까지 같으면 프레임레이트 높은 쪽이 최고 화질이다 (안 보면 먼저 적힌 30fps가 60fps를 이긴다)
-        const fr = Number.isFinite(frRaw) && frRaw > 0 ? frRaw : 0;
+        const fr = frVal(attr(line, "FRAME-RATE")); // 대역폭·해상도까지 같으면 프레임레이트 높은 쪽이 최고 화질이다 (안 보면 먼저 적힌 30fps가 60fps를 이긴다, 30000/1001 분수 표기 포함)
         // STREAM-INF와 주소 사이에 주석 줄(#로 시작하되 #EXT가 아닌 줄)이 끼면 그 변형이 통째로
         // 빠졌다. 주석만 건너뛰고, 다른 #EXT 태그가 오면 주소 없는 변형으로 보고 멈춘다
         let next = null;
@@ -2331,10 +2931,10 @@
         prevUri = uri;
         prevEnd = range ? range[1] + 1 : 0;
         segRangeRaw = null;
-      } else if (line.startsWith("#EXTINF:")) { const d = parseFloat(line.slice(8)); if (Number.isFinite(d) && d > 0) dur += d; }
+      } else if (line.startsWith("#EXTINF:")) dur += extinfVal(line); // "6,006" 소수점 쉼표 표기 포함
       else if (line === "#EXT-X-GAP" || is(line, "GAP:")) gapNext = true;
       else if (is(line, "MEDIA-SEQUENCE:")) {
-        const seqRaw = +line.split(":")[1];
+        const seqRaw = commaNum(line.split(":")[1]); // "1,000" 천 단위 쉼표도 (못 읽으면 0이 돼 IV 파생이 틀어진다)
         seq = Number.isSafeInteger(seqRaw) && seqRaw >= 0 ? seqRaw : 0; // 음수·소수면 IV 파생이 깨져 복호화가 실패한다
       }
       else if (line.startsWith("#EXT-X-BYTERANGE:")) segRangeRaw = line.split(":")[1]; // 오프셋 계산은 다음 줄 URI를 본 뒤에
@@ -2369,47 +2969,65 @@
   // ================= DASH (mpd) =================
   async function parseDash(url, ctrl) {
     const text = await fetchText(url, ctrl);
-    if (!text.includes("<MPD")) fail("bad");
+    if (!/<(?:[A-Za-z_][\w.-]*:)?mpd[\s>]/i.test(text)) fail("bad"); // <mpd 소문자·<mpd:MPD 접두사 루트도 같은 기준
     const xml = new DOMParser().parseFromString(text, "text/xml");
+    // 요소 이름을 <period> 소문자나 <mpd:Period> 접두사로 적는 MPD도 같은 기준으로 읽는다
+    // (XML은 대소문자를 가려 tagName 통째 비교로는 Period부터 통째로 빠진다)
+    const tagIs = (el, name) => (el.localName || el.tagName || "").toLowerCase() === name.toLowerCase();
+    const hasTag = (el, name) => [...el.getElementsByTagName("*")].some((c) => tagIs(c, name));
+    // 속성 이름도 MimeType·BANDWIDTH·mpd:lang처럼 대소문자·접두사로 적는 MPD가 있어
+    // 요소 이름과 같은 기준으로 읽는다 (정확한 표기가 있으면 그쪽 우선, 없으면 null)
+    const ga = (el, name) => {
+      const exact = el.getAttribute(name);
+      if (exact != null) return exact;
+      const want = name.toLowerCase();
+      for (const a of el.attributes || [])
+        if ((a.localName || a.name.split(":").pop()).toLowerCase() === want) return a.value;
+      return null;
+    };
+    const hasA = (el, name) => ga(el, name) != null;
     const baseOf = (node, parentBase) => {
-      const b = [...node.children].find((c) => c.tagName === "BaseURL");
+      const b = [...node.children].find((c) => tagIs(c, "BaseURL"));
       return b ? abs(b.textContent.trim(), parentBase) : parentBase;
     };
     const mpdBase = baseOf(xml.documentElement, url);
     const parseDur = (v) => {
       // PT30M·PT1H처럼 초가 없거나 일·주 단위, PT1.5M처럼 소수 단위여도 길이를 읽게
-      // (못 읽으면 0이 돼 SegmentTemplate 세그먼트 수를 못 셈). 연·월은 길이가 일정하지 않아 제외
-      const num = "(\\d+(?:\\.\\d*)?|\\.\\d+)"; // 1.2.3 같은 값은 숫자가 아니라 NaN 길이가 된다
-      const m = (v || "").match(new RegExp(`^P(?:${num}W)?(?:${num}D)?(?:T(?:${num}H)?(?:${num}M)?(?:${num}S)?)?$`));
-      const total = m ? (+m[1] || 0) * 604800 + (+m[2] || 0) * 86400 + (+m[3] || 0) * 3600 + (+m[4] || 0) * 60 + (+m[5] || 0) : 0;
+      // (못 읽으면 0이 돼 SegmentTemplate 세그먼트 수를 못 셈). 연·월은 길이가 일정하지 않아 제외.
+      // PT1,5M 소수점 쉼표(ISO 8601 허용 표기)·pt30m 소문자·앞뒤 공백도 같은 기준으로 읽는다
+      // (기간은 소수 필드라 쉼표는 천 단위가 아니라 소수점이다)
+      const num = "(\\d+(?:[.,]\\d*)?|[.,]\\d+)"; // 1.2.3·1,2,3 같은 값은 숫자가 아니라 0 길이가 된다
+      const m = String(v || "").trim().match(new RegExp(`^P(?:${num}W)?(?:${num}D)?(?:T(?:${num}H)?(?:${num}M)?(?:${num}S)?)?$`, "i"));
+      const n = (s) => +(s || "0").replace(",", ".");
+      const total = m ? n(m[1]) * 604800 + n(m[2]) * 86400 + n(m[3]) * 3600 + n(m[4]) * 60 + n(m[5]) : 0;
       return Number.isFinite(total) ? total : 0; // 거대한 길이는 Infinity가 돼 세그먼트 루프가 끝나지 않는다
     };
-    const dur = parseDur(xml.documentElement.getAttribute("mediaPresentationDuration"));
+    const dur = parseDur(ga(xml.documentElement, "mediaPresentationDuration"));
     // 라이브(dynamic)인데 mediaPresentationDuration이 없으면 availabilityStartTime부터
     // 지금까지 나온 구간을 계산한다. publishTime 이후 구간은 아직 없을 수 있어 끝을 그 시각으로 묶고,
     // timeShiftBufferDepth가 있으면 그 창 밖의 옛 구간은 이미 사라졌으므로 시작을 당긴다.
     // availabilityStartTime이 없으면 publishTime·창 길이만으로는 세그먼트 번호 기준을 알 수 없어 계산하지 않는다
-    const isLive = (xml.documentElement.getAttribute("type") || "").toLowerCase() === "dynamic";
-    const astMs = Date.parse(xml.documentElement.getAttribute("availabilityStartTime") || "");
-    const pubMs = Date.parse(xml.documentElement.getAttribute("publishTime") || "");
-    const tsbd = parseDur(xml.documentElement.getAttribute("timeShiftBufferDepth"));
+    const isLive = (ga(xml.documentElement, "type") || "").toLowerCase() === "dynamic";
+    const astMs = Date.parse(ga(xml.documentElement, "availabilityStartTime") || "");
+    const pubMs = Date.parse(ga(xml.documentElement, "publishTime") || "");
+    const tsbd = parseDur(ga(xml.documentElement, "timeShiftBufferDepth"));
     const liveEnd = isLive && Number.isFinite(astMs)
       ? (Math.min(Date.now(), Number.isFinite(pubMs) ? pubMs : Date.now()) - astMs) / 1000 : 0;
     const liveStart = liveEnd > 0 && tsbd ? Math.max(0, liveEnd - tsbd) : 0;
-    const periods = [...xml.querySelectorAll("Period")];
+    const periods = [...xml.getElementsByTagName("*")].filter((c) => tagIs(c, "Period"));
     // Period 길이가 생략된 MPD는 다음 Period 시작 시각과의 차이, 마지막 Period는
     // 전체 길이에서 시작 시각을 뺀 값으로 구한다. 안 그러면 duration 기반
     // SegmentTemplate에서 Period마다 전체 길이만큼 세그먼트를 세어 뒷부분이
     // 중복되거나 없는 주소를 요청한다 (시작 시각 정보가 없으면 0으로 두고 호출 쪽 폴백 유지)
     const periodDur = (period) => {
-      const explicit = parseDur(period.getAttribute("duration"));
+      const explicit = parseDur(ga(period, "duration"));
       if (explicit) return explicit;
       const idx = periods.indexOf(period);
-      if (idx > 0 && !period.hasAttribute("start")) return 0; // 시작을 모르면 차이도 못 구한다
-      const start = parseDur(period.getAttribute("start")); // 첫 Period는 생략하면 0
+      if (idx > 0 && !hasA(period, "start")) return 0; // 시작을 모르면 차이도 못 구한다
+      const start = parseDur(ga(period, "start")); // 첫 Period는 생략하면 0
       const next = periods[idx + 1];
-      if (next && next.hasAttribute("start")) {
-        const diff = parseDur(next.getAttribute("start")) - start;
+      if (next && hasA(next, "start")) {
+        const diff = parseDur(ga(next, "start")) - start;
         if (diff > 0) return diff;
       }
       return idx === periods.length - 1 && dur > start ? dur - start : 0;
@@ -2418,50 +3036,47 @@
       // ContentProtection은 Representation마다 다를 수 있다 (고화질만 DRM이고
       // 낮은 화질은 열려 있는 경우). 보호된 것만 빼고 받을 수 있는 것 중에서 고른다.
       // AdaptationSet 자체에 붙은 보호는 호출 쪽에서 트랙 전체를 제외한다
-      const openReps = [...adapt.children].filter((c) => c.tagName === "Representation" &&
-        !c.getElementsByTagName("ContentProtection").length);
+      const openReps = [...adapt.children].filter((c) => tagIs(c, "Representation") &&
+        !hasTag(c, "ContentProtection"));
       // dependencyId가 있는 Representation은 다른 층(기본 층) 없이는 재생이 안 되는
       // 보강 층이라, 대역폭이 크다고 그걸 고르면 못 여는 파일이 된다. 기본 층이 있으면 그쪽만 본다
-      const baseReps = openReps.filter((c) => !c.getAttribute("dependencyId"));
+      const baseReps = openReps.filter((c) => !ga(c, "dependencyId"));
       const reps = baseReps.length ? baseReps : openReps;
       if (!reps.length) return null;
       // BANDWIDTH가 없거나 동률이면 해상도 면적으로 판정 (HLS 변형 선택과 같은 기준).
       // width/height는 Representation이 아니라 AdaptationSet에만 있는 MPD도 있어 둘 다 본다
       const areaOf = (r) => { // 음수 너비·높이가 곱해지면 양수 면적이 돼 엉뚱한 Representation이 최고 화질로 뽑힌다
         // AdaptationSet에는 width/height 대신 maxWidth/maxHeight만 적는 MPD도 있다
-        const w = +r.getAttribute("width") || +adapt.getAttribute("width") || +adapt.getAttribute("maxWidth") || 0;
-        const h = +r.getAttribute("height") || +adapt.getAttribute("height") || +adapt.getAttribute("maxHeight") || 0;
+        const w = dimVal(ga(r, "width")) || dimVal(ga(adapt, "width")) || dimVal(ga(adapt, "maxWidth"));
+        const h = dimVal(ga(r, "height")) || dimVal(ga(adapt, "height")) || dimVal(ga(adapt, "maxHeight"));
         const area = w > 0 && h > 0 ? w * h : 0;
         return Number.isFinite(area) ? area : 0; // 거대한 너비·높이는 Infinity 면적이 돼 비교가 NaN으로 깨진다
       };
-      const bwOf = (r) => { // 음수·Infinity bandwidth는 정렬 비교를 NaN으로 만들어 엉뚱한 Representation을 뽑는다
-        const bw = +r.getAttribute("bandwidth");
-        return Number.isFinite(bw) && bw > 0 ? bw : 0;
-      };
+      // 음수·Infinity bandwidth는 정렬 비교를 NaN으로 만들어 엉뚱한 Representation을 뽑는다.
+      // "5,000,000"·"5000kbps" 표기도 HLS BANDWIDTH와 같은 기준으로 읽는다
+      const bwOf = (r) => bwVal(ga(r, "bandwidth"));
       // Representation 쪽 값이 0·빈 값·깨진 표기면 AdaptationSet 쪽 값으로 폴백한다
       // (areaOf와 같은 기준). 안 그러면 세트에 적힌 60fps·5.1·48kHz가 0으로 읽혀
       // 대역폭 동률에서 낮은 쪽이 최고 품질로 뽑힌다
       const frOf = (r) => { // HLS FRAME-RATE와 같은 기준: 대역폭·해상도 동률이면 프레임레이트 높은 쪽 (30000/1001 같은 분수 표기도 읽는다)
-        for (const v of [r.getAttribute("frameRate"), adapt.getAttribute("frameRate"), adapt.getAttribute("maxFrameRate")]) {
-          const [n, d] = String(v || "").split("/").map(Number);
-          const fr = d ? n / d : n;
-          if (Number.isFinite(fr) && fr > 0) return fr;
+        for (const v of [ga(r, "frameRate"), ga(adapt, "frameRate"), ga(adapt, "maxFrameRate")]) {
+          const fr = frVal(v);
+          if (fr) return fr;
         }
         return 0;
       };
       const chOf = (r) => { // HLS CHANNELS와 같은 기준: 대역폭 동률이면 채널 많은 오디오(5.1 등)가 최고 품질이다
         for (const el of [...r.children, ...adapt.children]) {
-          if (el.tagName !== "AudioChannelConfiguration") continue;
-          const v = (el.getAttribute("value") || "").trim();
-          const ch = /^\d+$/.test(v) ? +v : v === "5.1" ? 6 : v === "7.1" ? 8 : 0;
+          if (!tagIs(el, "AudioChannelConfiguration")) continue;
+          const ch = chVal(ga(el, "value"));
           if (ch > 0) return ch;
         }
         return 0;
       };
-      const srOf = (r) => { // 대역폭·채널 수까지 같으면 샘플링 레이트 높은 오디오가 최고 품질이다 (목록 표기면 가장 큰 값)
-        for (const v of [r.getAttribute("audioSamplingRate"), adapt.getAttribute("audioSamplingRate")]) {
-          const nums = String(v || "").split(/[\s,]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
-          if (nums.length) return Math.max(...nums);
+      const srOf = (r) => { // 대역폭·채널 수까지 같으면 샘플링 레이트 높은 오디오가 최고 품질이다 (목록 표기면 가장 큰 값, "48,000"·"48kHz" 표기 포함)
+        for (const v of [ga(r, "audioSamplingRate"), ga(adapt, "audioSamplingRate")]) {
+          const sr = srVal(v);
+          if (sr) return sr;
         }
         return 0;
       };
@@ -2471,65 +3086,73 @@
       const repBase = baseOf(rep, adaptBase);
       // SegmentTemplate/List는 Period 자식으로만 있을 수도 있다 (없으면 단일 파일로 오인해 엉뚱한 주소를 받음)
       const tmpls = [rep, adapt, period]
-        .map((n) => [...n.children].find((c) => c.tagName === "SegmentTemplate")).filter(Boolean);
+        .map((n) => [...n.children].find((c) => tagIs(c, "SegmentTemplate"))).filter(Boolean);
       const tAttr = (name) => { // 하위 요소가 일부 속성만 덮어써도 상위 속성이 빠지지 않게 속성별로 상속
-        for (const t of tmpls) if (t.hasAttribute(name)) return t.getAttribute(name);
+        for (const t of tmpls) if (hasA(t, name)) return ga(t, name);
         return null;
       };
       const list = [...rep.children, ...adapt.children, ...period.children]
-        .find((c) => c.tagName === "SegmentList");
+        .find((c) => tagIs(c, "SegmentList"));
       // 세그먼트 정보는 가장 낮은 단계(Representation>AdaptationSet>Period)의 것이 이긴다.
       // 단계와 무관하게 Template부터 보면, Representation에 SegmentList·SegmentBase가
       // 있는데도 AdaptationSet Template 주소로 받아 없는 파일을 요청한다
       const segKind = [rep, adapt, period]
-        .map((n) => [...n.children].find((c) => /^(SegmentTemplate|SegmentList|SegmentBase)$/.test(c.tagName))?.tagName)
+        .map((n) => { const c = [...n.children].find((x) =>
+          ["SegmentTemplate", "SegmentList", "SegmentBase"].some((k) => tagIs(x, k)));
+        return c && ["SegmentTemplate", "SegmentList", "SegmentBase"].find((k) => tagIs(c, k)); })
         .find(Boolean);
       // %0Nd 자리 채움은 Number만이 아니라 Time·Bandwidth에도 붙을 수 있고, $$는 이스케이프된 $다.
       // 한 번에 치환해야 "$$Number$"의 안쪽이나 RepresentationID 값 안의 $Number$가
       // 자리표시자로 다시 치환되지 않는다. 자리 채움 폭은 20으로 제한: %0999999999d면
       // padStart가 RangeError로 전체가 실패한다. Bandwidth는 숫자로 정규화해 공백·소수
       // 표기가 주소에 들어가지 않게, Time은 정수 단위로(duration/timescale 부동소수점 오차 방지)
+      // 자리표시자를 $number$·$time$처럼 소문자로 적거나 %05D로 적는 인코더도
+      // 같은 기준으로 치환한다 (안 그러면 글자 그대로 요청해 404가 난다)
       const fill = (pattern, num, time) => pattern.replace(
-        /\$\$|\$RepresentationID\$|\$(Bandwidth|Number|Time)(?:%0(\d+)d)?\$/g,
+        /\$\$|\$RepresentationID\$|\$(Bandwidth|Number|Time)(?:%0(\d+)d)?\$/gi,
         (m, name, w) => m === "$$" ? "$"
-          : name == null ? rep.getAttribute("id") || ""
-          : String(name === "Bandwidth" ? bwOf(rep) || "" : name === "Number" ? num : Math.round(time))
+          : name == null ? ga(rep, "id") || ""
+          : String(name.toLowerCase() === "bandwidth" ? bwOf(rep) || ""
+              : name.toLowerCase() === "number" ? num : Math.round(time))
               .padStart(Math.min(+w || 0, 20), "0"));
       const segs = [];
       const byteRange = (v) => {
-        const m = (v || "").match(/^(\d+)-(\d+)$/);
-        return m && Number.isSafeInteger(+m[1]) && Number.isSafeInteger(+m[2]) && +m[2] >= +m[1] ? [+m[1], +m[2]] : null; // 거대한 범위는 Infinity Range 헤더가 된다
+        // "0-1,000" 천 단위 쉼표·"0 - 1,000" 공백 표기도 HLS BYTERANGE와 같은 기준으로 읽는다
+        const m = (v || "").match(/^\s*(\d{1,3}(?:,\d{3})+|\d+)\s*-\s*(\d{1,3}(?:,\d{3})+|\d+)\s*$/);
+        if (!m) return null;
+        const a = +m[1].replace(/,/g, ""), b = +m[2].replace(/,/g, "");
+        return Number.isSafeInteger(a) && Number.isSafeInteger(b) && b >= a ? [a, b] : null; // 거대한 범위는 Infinity Range 헤더가 된다
       };
       if (segKind === "SegmentTemplate") {
         const init = tAttr("initialization");
         const media = tAttr("media");
         if (!media) return null;
-        const timescaleRaw = +tAttr("timescale");
+        const timescaleRaw = commaNum(tAttr("timescale"));
         const timescale = Number.isFinite(timescaleRaw) && timescaleRaw > 0 ? timescaleRaw : 1; // 음수 timescale이면 세그먼트 수가 음수가 돼 전부 빠진다
         const startAttr = tAttr("startNumber");
-        const startRaw = startAttr == null ? 1 : +startAttr;
+        const startRaw = startAttr == null ? 1 : commaNum(startAttr);
         const startNumber = Number.isSafeInteger(startRaw) && startRaw >= 0 ? startRaw : 1; // 명시적 0은 유지, 문자·음수·소수는 $Number$에 그대로 들어가 404가 난다
         // presentationTimeOffset이 있으면 $Time$·타임라인 t는 0이 아니라 그 값부터 시작한다
-        const ptoRaw = +tAttr("presentationTimeOffset");
+        const ptoRaw = commaNum(tAttr("presentationTimeOffset"));
         const pto = Number.isFinite(ptoRaw) && ptoRaw > 0 ? ptoRaw : 0;
         const timeline = tmpls.flatMap((t) => [...t.children])
-          .find((c) => c.tagName === "SegmentTimeline");
+          .find((c) => tagIs(c, "SegmentTimeline"));
         const times = [];
         let numBase = 0; // 라이브 창이 밀렸으면 $Number$도 그만큼부터 시작한다
         const periodStart = periods.indexOf(period) === 0 ? 0
-          : period.hasAttribute("start") ? parseDur(period.getAttribute("start")) : null;
+          : hasA(period, "start") ? parseDur(ga(period, "start")) : null;
         if (timeline) {
           let t = 0;
           const sEls = [...timeline.children];
           sEls.forEach((seg, si) => {
-            const tRaw = seg.getAttribute("t") ? +seg.getAttribute("t") : NaN;
+            const tRaw = ga(seg, "t") ? commaNum(ga(seg, "t")) : NaN;
             if (Number.isFinite(tRaw) && tRaw >= 0) t = tRaw; // 문자 t면 이후 $Time$이 전부 NaN 주소가 된다
-            const d = +seg.getAttribute("d");
+            const d = commaNum(ga(seg, "d"));
             if (!Number.isFinite(d) || d <= 0) return; // d가 없거나 0·음수면 같은 세그먼트를 중복으로 받는다
-            const rRaw = +seg.getAttribute("r");
+            const rRaw = commaNum(ga(seg, "r"));
             let r = rRaw > 0 ? Math.floor(rRaw) : rRaw === -1 ? -1 : 0; // -2 같은 잘못된 음수면 세그먼트가 통째로 빠진다
             if (r === -1) { // r=-1은 다음 S 시작이나 Period 끝까지 반복한다는 뜻이라 그대로 두면 구간이 통째로 빠진다
-              const nextT = sEls.slice(si + 1).map((s) => +s.getAttribute("t"))
+              const nextT = sEls.slice(si + 1).map((s) => commaNum(ga(s, "t")))
                 .find((v) => Number.isFinite(v) && v > t);
               // 끝 시각은 t와 같은 기준(presentationTimeOffset 포함)으로 맞춰야 한다.
               // 오프셋을 빼면 그만큼 세그먼트가 모자란 채 "완료"로 저장된다
@@ -2544,7 +3167,7 @@
             }
           });
         } else {
-          const segDurRaw = +tAttr("duration");
+          const segDurRaw = commaNum(tAttr("duration"));
           const segDur = Number.isFinite(segDurRaw) && segDurRaw > 0 ? segDurRaw / timescale : 0; // 음수·Infinity duration이면 세그먼트가 비거나 루프가 끝나지 않는다
           const totalDur = periodDur(period) || dur; // Period 길이를 구할 수 없으면 기존대로 전체 길이로 셈
           if (!Number.isFinite(segDurRaw) || segDurRaw <= 0 || segDur <= 0) return null; // duration 자체가 잘못됐으면 기존대로 제외
@@ -2575,27 +3198,27 @@
       } else if (segKind === "SegmentList" && list) {
         // mediaRange/range를 무시하면 범위 지정된 단일 파일을 세그먼트마다 전체로 중복 다운로드한다.
         // 서버가 Range를 무시해 200으로 전체를 줘도 fetchBuf가 범위를 잘라내므로 중복 적재는 없다
-        const initEl = [...list.children].find((c) => c.tagName === "Initialization");
-        const initSrc = initEl && initEl.getAttribute("sourceURL");
+        const initEl = [...list.children].find((c) => tagIs(c, "Initialization"));
+        const initSrc = initEl && ga(initEl, "sourceURL");
         const init = initSrc ? abs(initSrc, repBase) : null;
-        const initRange = init ? byteRange(initEl.getAttribute("range")) : null;
-        [...list.children].filter((c) => c.tagName === "SegmentURL" && c.getAttribute("media"))
+        const initRange = init ? byteRange(ga(initEl, "range")) : null;
+        [...list.children].filter((c) => tagIs(c, "SegmentURL") && ga(c, "media"))
           .forEach((seg, i) => segs.push({
-            u: abs(seg.getAttribute("media"), repBase),
+            u: abs(ga(seg, "media"), repBase),
             m: init, mr: initRange, k: null, v: null, n: i,
-            r: byteRange(seg.getAttribute("mediaRange")),
+            r: byteRange(ga(seg, "mediaRange")),
           }));
       } else {
         // SegmentBase는 단일 파일이지만 초기화 구간이 별도 파일(sourceURL)에 있을 수 있다.
         // 그걸 빼고 본문만 저장하면 플레이어가 못 여는 파일이 된다 (같은 파일 안 구간이면
         // 전체를 받으므로 그대로 둔다)
         const segBase = [rep, adapt, period]
-          .map((n) => [...n.children].find((c) => c.tagName === "SegmentBase")).find(Boolean);
-        const initEl = segBase && [...segBase.children].find((c) => c.tagName === "Initialization");
-        const initSrc = initEl && initEl.getAttribute("sourceURL");
+          .map((n) => [...n.children].find((c) => tagIs(c, "SegmentBase"))).find(Boolean);
+        const initEl = segBase && [...segBase.children].find((c) => tagIs(c, "Initialization"));
+        const initSrc = initEl && ga(initEl, "sourceURL");
         const initUrl = initSrc ? abs(initSrc, repBase) : null;
         const init = initUrl && initUrl !== repBase ? initUrl : null; // 본문과 같은 파일이면 전체에 이미 포함돼 중복으로 붙이지 않는다
-        segs.push({ u: repBase, m: init, mr: init ? byteRange(initEl.getAttribute("range")) : null,
+        segs.push({ u: repBase, m: init, mr: init ? byteRange(ga(initEl, "range")) : null,
           k: null, v: null, n: 0, r: null });
       }
       if (segs.length) { segs.bw = bwOf(rep); segs.area = areaOf(rep); segs.fr = frOf(rep); segs.ch = chOf(rep); segs.sr = srOf(rep); } // AdaptationSet이 여러 개면 세트끼리도 대역폭·해상도·프레임레이트·채널 수로 비교한다
@@ -2611,23 +3234,28 @@
     // 값 1=시각장애인용(화면해설)·2=청각장애인용(SDH·대사 강조)·8=대사 강조라
     // 본편 트랙이 아니고, Accessibility 값에 Role 단어를 그대로 적는 경우도 같은 기준으로 본다
     const accessPartial = (adapt, words) => [...adapt.children].some((c) => {
-      if (c.tagName !== "Accessibility") return false;
-      const v = (c.getAttribute("value") || "").trim();
-      if (/AudioPurposeCS/i.test(c.getAttribute("schemeIdUri") || "") && /^[128]$/.test(v)) return true;
+      if (!tagIs(c, "Accessibility")) return false;
+      const v = (ga(c, "value") || "").trim();
+      if (/AudioPurposeCS/i.test(ga(c, "schemeIdUri") || "") && /^[128]$/.test(v)) return true;
       return words.test(v);
     });
     // Role·Accessibility로 본편(main, AudioPurposeCS 0)이라고 알리는 세트가 있으면
     // 같은 언어의 alternate(다른 버전) 세트가 대역폭만으로 본편을 이기지 않게 한다.
     // alternate 자체는 다른 언어 본편일 수 있어 부분 트랙으로 빼지는 않는다
     const mainRole = (adapt) => [...adapt.children].some((c) => {
-      const v = (c.getAttribute("value") || "").trim();
-      if (c.tagName === "Role") return /^main$/i.test(v);
-      return c.tagName === "Accessibility" &&
-        (/^main$/i.test(v) || (/AudioPurposeCS/i.test(c.getAttribute("schemeIdUri") || "") && v === "0"));
+      const v = (ga(c, "value") || "").trim();
+      if (tagIs(c, "Role")) return /^main$/i.test(v);
+      return tagIs(c, "Accessibility") &&
+        (/^main$/i.test(v) || (/AudioPurposeCS/i.test(ga(c, "schemeIdUri") || "") && v === "0"));
     });
     // Label에만 부분 트랙임을 적는 MPD도 HLS NAME과 같은 기준으로 본다
     const labelPartial = (adapt) => [...adapt.children].some((c) =>
-      c.tagName === "Label" && partialName(c.textContent));
+      tagIs(c, "Label") && partialName(c.textContent));
+    // lang 없이 Label에만 "한국어"·"Korean"으로 언어를 적는 MPD도 같은 기준으로 본다
+    const labelOf = (adapt) => {
+      for (const c of adapt.children) if (tagIs(c, "Label") && c.textContent.trim()) return c.textContent.trim();
+      return null;
+    };
     // Period가 여러 개인 MPD(광고 삽입·이어 붙인 본편 등)는 Period가 시간 순서대로
     // 이어진다. 첫 Period에서 멈추면 뒷부분이 통째로 빠진 채 "완료"로 저장되므로,
     // Period마다 영상·오디오를 하나씩 골라 뒤에 이어 붙인다
@@ -2637,19 +3265,19 @@
       const periodAudioCands = []; // 다국어 오디오는 Period 안에서 언어까지 보고 고른다 (HLS와 같은 기준)
       const periodSubCands = []; let periodDrmSub = false; // DASH 자막도 HLS처럼 받아 따로 저장한다 (전에는 text 세트를 버려 자막이 통째로 빠졌다)
       for (const adapt of period.children) {
-        if (adapt.tagName !== "AdaptationSet") continue;
+        if (!tagIs(adapt, "AdaptationSet")) continue;
         // mimeType이 AdaptationSet이 아니라 Representation에만 있는 MPD도 많아 둘 다 봄 (없으면 오디오가 동영상으로 오인될 수 있음).
         // mimeType이 application/mp4처럼 종류를 안 알려주고 contentType에만 audio/video가
         // 적힌 MPD도 있어, 하나만 고르지 않고 전부 합쳐서 본다. 안 그러면 오디오가
         // 종류 모름 폴백으로 동영상 자리를 차지해 진짜 동영상이 무시된다
-        const repEls0 = [...adapt.children].filter((c) => c.tagName === "Representation");
+        const repEls0 = [...adapt.children].filter((c) => tagIs(c, "Representation"));
         // Representation에만 적힌 속성은 첫 번째가 비어 있고 뒤쪽에만 있는 MPD도 있어,
         // 첫 Representation만 보면 종류·언어를 놓친다. 값이 있는 첫 Representation을 본다
         const repAttr = (name) => {
-          for (const r of repEls0) { const v = r.getAttribute(name); if (v) return v; }
+          for (const r of repEls0) { const v = ga(r, name); if (v) return v; }
           return null;
         };
-        let mime = [adapt.getAttribute("mimeType"), adapt.getAttribute("contentType"),
+        let mime = [ga(adapt, "mimeType"), ga(adapt, "contentType"),
           repAttr("mimeType")]
           .filter(Boolean).join(" ").toLowerCase();
         // contentType이 AdaptationSet이 아니라 Representation에만 있는 MPD도 있어,
@@ -2661,7 +3289,7 @@
         // DRM 오디오가 본편 DRM으로 표시됐다. codecs로 종류를 보탠다
         // (영상+오디오가 함께 든 muxed 세트는 영상 코덱을 먼저 봐 동영상으로 둔다)
         if (!/audio|video|text|image/.test(mime)) {
-          const codecs = adapt.getAttribute("codecs") || repAttr("codecs") || "";
+          const codecs = ga(adapt, "codecs") || repAttr("codecs") || "";
           if (vidCodecRe.test(codecs)) mime += " video";
           else if (audCodecRe.test(codecs)) mime += " audio";
           else if (/(stpp|wvtt|tx3g|subt|c608|c708)/i.test(codecs)) mime += " text";
@@ -2671,9 +3299,9 @@
         // 보호됐을 때만(다른 본편 후보가 없을 때) DRM으로 알린다.
         // Representation 일부만 보호된 경우는 buildSegs가 그 것만 빼고 고르므로,
         // 여기서는 AdaptationSet 자체의 보호나 전부 보호된 경우만 건너뛴다
-        const repEls = [...adapt.children].filter((c) => c.tagName === "Representation");
-        if ([...adapt.children].some((c) => c.tagName === "ContentProtection") ||
-            (repEls.length && repEls.every((r) => r.getElementsByTagName("ContentProtection").length))) {
+        const repEls = [...adapt.children].filter((c) => tagIs(c, "Representation"));
+        if ([...adapt.children].some((c) => tagIs(c, "ContentProtection")) ||
+            (repEls.length && repEls.every((r) => hasTag(r, "ContentProtection")))) {
           if (/audio/.test(mime)) periodDrmAudio = true; // 받을 수 있는 오디오가 뒤이어 있으면 아래에서 세지 않는다
           else if (isSubMime(mime)) periodDrmSub = true;
           else if (!/image/.test(mime) && !periodVideoCands.length) drmVideo = true;
@@ -2687,20 +3315,20 @@
           // 본편 오디오가 아니다. 언어·대역폭만 보면 그런 트랙을 받을 수 있어
           // HLS의 화면해설 회피와 같은 기준으로 부분 트랙으로 표시해 둔다
           // (alternate는 다른 언어 본편일 수 있어 언어 선택에 맡기고 제외하지 않는다)
-          const partial = [...adapt.children].some((c) => c.tagName === "Role" &&
-            /^(description|commentary|supplementary|enhanced-audio-intelligibility|emergency|karaoke)$/i.test((c.getAttribute("value") || "").trim())) ||
+          const partial = [...adapt.children].some((c) => tagIs(c, "Role") &&
+            /^(description|commentary|supplementary|enhanced-audio-intelligibility|emergency|karaoke)$/i.test((ga(c, "value") || "").trim())) ||
             accessPartial(adapt, /^(description|commentary|supplementary|enhanced-audio-intelligibility|emergency|karaoke)$/i) ||
             labelPartial(adapt);
-          periodAudioCands.push({ segs, lang: adapt.getAttribute("lang") || repAttr("lang"), partial, main: mainRole(adapt) }); // lang을 Representation에만 적는 MPD도 있다
+          periodAudioCands.push({ segs, lang: ga(adapt, "lang") || repAttr("lang") || labelOf(adapt), partial, main: mainRole(adapt) }); // lang을 Representation에만 적는 MPD도 있다
         } else if (isSubMime(mime)) {
           // 강제 자막(forced-subtitle)은 외국어 대사만 든 부분 자막이고, caption은
           // 소리 설명까지 든 SDH라 HLS FORCED·SDH와 같은 기준으로 일반 자막이
           // 있을 때 피하고, 없을 때만 폴백한다
-          const partial = [...adapt.children].some((c) => c.tagName === "Role" &&
-            (/forced/i.test(c.getAttribute("value") || "") ||
-             /^captions?$/i.test((c.getAttribute("value") || "").trim()))) ||
+          const partial = [...adapt.children].some((c) => tagIs(c, "Role") &&
+            (/forced/i.test(ga(c, "value") || "") ||
+             /^captions?$/i.test((ga(c, "value") || "").trim()))) ||
             accessPartial(adapt, /forced|^captions?$/i) || labelPartial(adapt);
-          periodSubCands.push({ segs, lang: adapt.getAttribute("lang") || repAttr("lang"), partial, main: mainRole(adapt) });
+          periodSubCands.push({ segs, lang: ga(adapt, "lang") || repAttr("lang") || labelOf(adapt), partial, main: mainRole(adapt) });
         } else if (!/image/.test(mime)) {
           // 코덱·화질별로 AdaptationSet이 나뉜 MPD는 첫 세트만 쓰면 낮은 화질을 받는다.
           // 영상 명시 세트를 종류 모름 폴백보다 먼저, 같은 종류끼리는 대역폭 큰 쪽을
@@ -2708,8 +3336,8 @@
           // Role이 supplementary(수어·보조 화면)·sign·commentary·alternate(다른 각도)인
           // 영상은 본편이 아니다. 대역폭만 보면 보조 화면을 본편 대신 받을 수 있어
           // 오디오 화면해설 회피와 같은 기준으로 본편 안에서 먼저 고르고 없을 때만 폴백한다
-          const partial = [...adapt.children].some((c) => c.tagName === "Role" &&
-            /^(supplementary|sign|commentary|alternate)$/i.test((c.getAttribute("value") || "").trim())) ||
+          const partial = [...adapt.children].some((c) => tagIs(c, "Role") &&
+            /^(supplementary|sign|commentary|alternate)$/i.test((ga(c, "value") || "").trim())) ||
             accessPartial(adapt, /^(supplementary|sign|commentary|alternate)$/i) || labelPartial(adapt);
           periodVideoCands.push({ segs, kind: /video/.test(mime) ? 2 : 1, partial });
         }
@@ -2958,10 +3586,10 @@
         if (startAt && res.status === 200) { /* Range 무시 서버: 받은 만큼 버리고 이어받는다 */ }
         else if (startAt && res.status !== 206) fail(res.status);
         else if (startAt) { // 206이어도 구간 시작이 다르면 이어 붙인 파일이 조용히 손상된다
-          const cr = (res.headers.get("content-range") || "").match(/^bytes\s+(\d+)-/i);
-          if (!cr || +cr[1] !== startAt) { try { res.body?.cancel(); } catch {} fail("416"); }
+          const cr = crParse(res.headers.get("content-range"));
+          if (!cr || cr[0] !== startAt) { try { res.body?.cancel(); } catch {} fail("416"); }
         }
-        const cl = +(res.headers.get("content-length") || 0);
+        const cl = clVal(res.headers.get("content-length"));
         if (cl) { total = startAt && res.status === 206 ? startAt + cl : cl;
           if (jobKey) jobEst(jobKey, total, true); } // 직접 파일은 Content-Length가 예상 용량
         const reader = res.body?.getReader();
@@ -3042,28 +3670,22 @@
       if (!selected.size && !selectedImgs.size) return;
     }
     const already = [...selected].filter((i) => histHas(list[i].u));
+    const alreadyImgs = [...selectedImgs].filter((u) => histHas(u)); // 받은 이미지만 섞여도 같은 선택을 거친다
     if (panel._autoAll) { // 다중 자동 다운로드: 이미 받은 영상·이미지는 빼고 안 받은 것만 전부 받는다
       panel._autoAll = false;
       already.forEach((i) => selected.delete(i));
       [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); });
       refreshSelection();
       if (!selected.size && !selectedImgs.size) return;
-    } else if (already.length) {
-      panel._choosing = true;
-      const choice = await new Promise((resolve) => {
-        const row = el("div", "display:flex;gap:8px;margin-top:8px;box-sizing:border-box");
-        const mk = (label, val) => {
-          const btn = el("button", `flex:1;${btnCss};font-size:15px;white-space:nowrap;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.accentBg};color:${C.accent}`, label); // 선택 행도 주버튼과 같은 15px, 줄바꿈 방지
-          btn.onclick = () => { choiceRow = null; row.remove(); resolve(val); };
-          return btn;
-        };
-        row.append(mk("안 받은 것만", "new"), mk("전체 다운로드", "all"), mk("취소", "cancel"));
-        choiceRow = row;
-        card.insertBefore(row, actions);
-      });
-      panel._choosing = false;
+    } else if (already.length || alreadyImgs.length) {
+      const choice = await askAlready();
       if (choice === "cancel" || panel._r) return;
-      if (choice === "new") already.forEach((i) => selected.delete(i));
+      if (choice === "new") {
+        // 선택 행이 떠 있는 동안 새로 고른 받은 항목도 함께 뺀다 (행·전체 선택은 그동안 눌린다)
+        [...selected].forEach((i) => { if (histHas(list[i].u)) selected.delete(i); });
+        [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); }); // 안 받은 것만이면 받은 이미지도 함께 뺀다
+        refreshSelection(); // 빠진 항목의 선택 표시·버튼 개수를 실제 선택과 맞춤
+      }
       if (!selected.size && !selectedImgs.size) return;
     }
     miniThumbs.replaceChildren();
@@ -3076,6 +3698,7 @@
     });
     if (miniThumbs.children.length) miniThumbs.style.display = "flex";
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
+    const focusHidden = root.activeElement === closeBtn || root.activeElement === retryBtn; // 자동 시작 등으로 닫기·다시 받기가 숨겨지면 그 포커스가 사라진다 (확인·선택 대기 중 옮긴 경우 포함)
     queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u));
     vidQueue.length = 0; vidQueued.clear();
     [...selected].sort((a, b) => a - b).forEach((i) => { vidQueued.add(i); vidQueue.push(i); });
@@ -3115,7 +3738,7 @@
     cancelBtn.hidden = false;
     pauseBtn.hidden = false;
     subRow.style.display = "flex";
-    if (keyboardStart) pauseBtn.focus(); // 포커스를 잃지 않게 일시정지로 이동 (마우스·자동 시작은 건드리지 않음)
+    if (keyboardStart || focusHidden) (miniOpen ? mini : pauseBtn).focus(); // 포커스를 잃지 않게 이동 (마우스·자동 시작은 건드리지 않되 숨겨지는 버튼에 있던 포커스는 옮김, 다중 접힘은 축소 패널)
     closeBtn.style.display = "none";
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
@@ -3136,6 +3759,8 @@
     await jobPrefill(sizeWaits); // 최대 1.5초만 기다리고 시작 (크기 확인은 뒤에서 계속 채워짐)
     jobReport(true);
     enqueueImgs([...queuedImgs]); // 이미지도 영상과 동시에 병렬로 받기 시작 (영상 완료를 기다리지 않음)
+    let imgSaved = 0, imgOpened = 0; // 취소 문구(catch)에서도 저장·새 탭 이미지를 알리게 try 밖에 둔다
+    let rowFocusHidden = false; // 실패로 숨겨지는 행에 포커스가 있었는지 (숨긴 뒤엔 activeElement가 초기화돼 finally에서 알 수 없음)
     try {
       const items = [];
       if (!vidQueue.length && !queuedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
@@ -3157,7 +3782,7 @@
         catch (err) { jobFail(jobKey); if (controller.signal.aborted) throw err; auxFailed++; failedAux.push({ segs, suffix, cacheKey, est: est || 0 }); }
         finally { controller.signal.removeEventListener("abort", stopAux); }
       };
-      let imgFailed = 0, imgOpened = 0, imgCancelled = false;
+      let imgFailed = 0, imgCancelled = false;
       for (let n = 0; vidQueue.length; n++) { // 영상은 1개씩 순서대로 (이미지는 병렬로 동시 진행)
         const itemIdx = vidQueue.shift();
         const item = list[itemIdx];
@@ -3205,15 +3830,23 @@
       }
       vidLabel = "";
       const imgRes2 = await waitImgs(); // 영상과 병렬로 받은 이미지 전부 끝날 때까지
-      imgFailed = imgRes2.failed; imgOpened = imgRes2.opened;
+      imgFailed = imgRes2.failed; imgOpened = imgRes2.opened; imgSaved = imgRes2.saved;
       imgCancelled = controller.signal.aborted; // 취소하면 남은 이미지는 저장 안 함 (병렬 큐가 중단)
       if (job) job.label = "";
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
         const row = rows[list.indexOf(item)];
-        if (row) row.style.display = failedIdx.includes(n) ? "none" : "grid";
+        // 취소(stop)는 받을 수 없는 파일이 아니다. 행까지 숨기면 선택 개수에만
+        // 남고 다시 눌러 이어받을 길이 없어지므로 취소한 항목은 행을 남긴다
+        const cancelledItem = results[n] && results[n].reason && results[n].reason.message === "stop";
+        const hideRow = failedIdx.includes(n) && !cancelledItem;
+        // 숨기는 순간 그 행에 있던 포커스가 사라지므로 종료 정리에서 보이는 쪽으로 옮긴다
+        // (썸네일 확인으로 이미지 행이 빠질 때와 같은 기준)
+        if (row && hideRow && root.activeElement === row) rowFocusHidden = true;
+        if (row) row.style.display = hideRow ? "none" : "grid";
       });
-      if (items.length && failedIdx.length === items.length) throw results[failedIdx[0]].reason;
+      // 영상이 전부 실패해도 병렬로 저장된 이미지가 있으면 실패로만 덮지 않고 부분 완료로 알린다
+      if (items.length && failedIdx.length === items.length && !imgSaved && !imgOpened) throw results[failedIdx[0]].reason;
       try {
         // 다시 받은 항목은 최신으로 옮겨 20000개 제한에서 먼저 지워지지 않게
         items.forEach((item, n) => { // 부분 실패 시 실패한 항목까지 "받음"으로 기록하지 않음
@@ -3229,12 +3862,17 @@
       // (이미지만 저장하는 흐름은 이미 개수를 나눠 표시한다)
       const notes = [livePartial && "라이브면 지금까지 나온 부분만 저장됨",
         failedIdx.length && `영상 ${failedIdx.length}개 실패`,
+        failedIdx.length && failedIdx.length === items.length && imgSaved && `이미지 ${imgSaved}개 저장`, // 전부 실패한 경우에만 저장된 이미지를 함께 알림 (일부 성공 시 기존 문구 유지)
         auxFailed && "오디오/자막 일부 실패",
         imgOpened && `이미지 ${imgOpened}개는 새 탭에서 직접 저장`,
         imgFailed && `이미지 ${imgFailed}개 실패`].filter(Boolean);
       const partial = failedIdx.length || auxFailed || imgFailed || imgOpened;
       setStatus(notes.length ? "완료 · " + notes.join(" · ") : "완료", partial ? null : 1, true); // 부분 실패·새 탭은 실패 알림 경로 (setStatus)
-      if (!partial && !failedAux.length) collapse(); // 부분 실패면 다시 받기 버튼이 보이게 접지 않는다
+      // 부분 실패면 이유·다시 받기 버튼이 보이게 펼친다. 다중은 시작 때 접혀 있어
+      // "접지 않기"만으로는 축소 패널에 "완료"만 보이고 버튼이 숨은 채 남았다.
+      // 라이브 부분 저장도 실패는 아니지만(완료 알림·초록 바 유지) 안내가 축소
+      // 패널에 숨으면 전부 받은 줄 알게 되므로 펼친 채로 남긴다
+      if (!partial && !failedAux.length && !livePartial) collapse(); else expand();
     } catch (err) {
       expand();
       const ERRMSG = {
@@ -3258,7 +3896,7 @@
       };
       const msg = (err && err.message) || "";
       const safeMsg = msg.replace(/https?:\/\/\S+/gi, "[주소]").slice(0, 120); // 원문에 서명 URL·긴 내용이 있어도 패널에 그대로 노출하지 않음
-      setStatus(msg === "stop" ? "취소했어요" + (savedBytes ? " · 일부 저장됨" : "") // 취소 후 일부 저장도 완료 문구·알림 금지
+      setStatus(msg === "stop" ? "취소했어요" + (savedBytes ? " · 일부 저장됨" : imgSaved ? ` · 이미지 ${imgSaved}개 저장됨` : "") + (imgOpened ? ` · 이미지 ${imgOpened}개는 새 탭에서 직접 저장` : "") // 취소 후 일부 저장도 완료 문구·알림 금지, 저장·새 탭 이미지도 숨기지 않음
         : "실패: " + (ERRMSG[msg]
           // 큰 파일을 한 번에 메모리에 담다 나는 RangeError는 원문(Invalid typed
           // array length 등)만으로는 원인을 알 수 없어 사람 말로 바꾼다
@@ -3274,15 +3912,23 @@
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
       controller = null;
+      // 다운로드 실패로 행이 숨겨져 항목이 1개 이하로 줄면 전체 선택 행이 항목
+      // 자체와 겹친다 (확인·이미지 제외 때와 같은 기준). 선택·주 버튼 재시도는 그대로
+      const selFocus = selBtnRow.contains(root.activeElement);
+      if (probeDone && rows.filter((r) => r.style.display !== "none").length + imgUrls.length <= 1) selBtnRow.remove();
+      refreshSelection(); // 영상 행이 전부 숨겨졌으면 이미지 전체 선택 중복도 뺀다
       syncPrimaryBtn(); // 이미지만 선택한 경우도 다시 누를 수 있게
       // 숨겨지는 버튼에 포커스가 있으면 닫기 버튼으로 옮겨 포커스를 잃지 않게 (숨긴 뒤엔 activeElement가 초기화됨)
-      const focusLost = miniFocused || root.activeElement === pauseBtn || root.activeElement === cancelBtn;
+      const focusLost = miniFocused || rowFocusHidden || root.activeElement === pauseBtn || root.activeElement === cancelBtn ||
+        (selFocus && !selBtnRow.contains(root.activeElement));
       miniFocused = false;
       cancelBtn.hidden = true;
       pauseBtn.hidden = true;
       subRow.style.display = "none";
       closeBtn.style.display = "";
-      if (focusLost) closeBtn.focus();
+      // 예약된 펼침이 축소 패널을 숨기면 그때 보이는 버튼으로 마저 옮긴다
+      if (focusLost && miniOpen && morphPending === "expand") morphFocus = true;
+      if (focusLost) (miniOpen ? mini : closeBtn).focus(); // 접힌 채 끝나면 닫기가 숨겨져 있어 축소 패널로
     }
   };
   try { imgBtn.onclick(); } catch {} // 이미지도 자동으로 추출해서 영상과 함께 보여준다. 추출 실패가 영상 다운로드를 막지 않게
@@ -3294,7 +3940,24 @@
     setImgsSelected(true);
     refreshSelection();
     if (list[0].sure) primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
-    else probePromise.then((oks) => { if (oks[0] && panel.isConnected) primaryBtn.click(); });
+    else probePromise.then((oks) => {
+      if (!panel.isConnected || panel._r || panel._choosing) return; // 직접 시작한 저장·선택 행은 건드리지 않음
+      if (oks[0]) { primaryBtn.click(); return; }
+      // 확인에서 빠진 영상 때문에 안 받은 이미지까지 자동 다운로드에서 빠지지 않게
+      // (다중은 확인 뒤 실패 후보만 빼고 이미지를 마저 받는다). 확인을 기다리는 동안
+      // 사용자가 직접 뺀 이미지는 다시 고르지 않고, 받은 이미지만 빼고 시작한다
+      [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); });
+      refreshSelection();
+      if (selectedImgs.size) primaryBtn.click();
+    });
+  } else if (list.length === 1 && imgUrls.some((u) => !histHas(u))) {
+    // 단일 영상을 이미 받았어도 안 받은 이미지는 자동으로 받는다 (받은 영상은 다시 안 받음)
+    panel._autoAll = true;
+    selected.clear();
+    setImgsSelected(true);
+    [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); });
+    refreshSelection();
+    primaryBtn.click();
   } else if (!list.length && imgUrls.some((u) => !histHas(u))) { // 이미지만 있어도 자동으로 다운로드 (이미 받은 건 제외)
     setImgsSelected(true);
     [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); });
