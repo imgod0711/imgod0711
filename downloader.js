@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.8-dev";
+  const VER = "2.5.9-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1519,16 +1519,16 @@
   const mini = el("button",
     `display:none;width:100%;border:0;cursor:pointer;background:transparent;color:${C.text};font:inherit;text-align:left;font-variant-numeric:tabular-nums;box-sizing:border-box;padding:0`);
   // 축소 패널은 줄글 대신 큰 퍼센트 + 작은 상세 + 진행 바
-  const miniRow = el("span", "display:flex;align-items:baseline;gap:10px;box-sizing:border-box");
-  const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;flex:none;box-sizing:border-box", "선택 중");
-  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;display:grid;grid-template-columns:1fr auto 1fr;column-gap:6px;row-gap:1px;box-sizing:border-box`); // 정보 2열
+  const miniRow = el("span", "display:flex;align-items:center;gap:8px;box-sizing:border-box");
+  const miniPct = el("span", "font-size:22px;font-weight:700;letter-spacing:-.4px;line-height:1.1;flex:none;box-sizing:border-box", "선택 중");
+  const miniDetail = el("span", `font-size:12px;color:${C.sub};flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,auto) auto minmax(0,auto);column-gap:6px;row-gap:1px;line-height:1.25;box-sizing:border-box`); // 정보 2열
   const miniHint = el("span", `font-size:11px;color:${C.sub};flex:none;text-align:right;line-height:1.05;white-space:pre-line;box-sizing:border-box`, "두 번 눌러\n패널 열기");
   miniRow.append(miniPct, miniDetail, miniHint);
-  const miniTrack = el("span", "display:block;margin-top:8px;" + trackCss);
+  const miniTrack = el("span", "display:block;margin-top:6px;" + trackCss);
   const miniBar = el("i", barCss +
     (forcedColors ? ";forced-color-adjust:none;background:Highlight" : "")); // 축소 바도 확대 바와 같은 고대비 대응
   miniTrack.append(miniBar);
-  const miniThumbs = el("span", "display:flex;gap:6px;margin-top:8px;overflow:hidden;box-sizing:border-box");
+  const miniThumbs = el("span", "display:none;gap:6px;margin-top:6px;overflow:hidden;box-sizing:border-box"); // 썸네일 없으면 빈 여백이 남지 않게 숨김
   mini.append(miniRow, miniTrack, miniThumbs);
   card.append(mini);
   let miniFocused = false;
@@ -1569,7 +1569,7 @@
     progEl.style.opacity = "1";
     card.style.padding = "14px 12px"; // 확대 패딩 복원
     panel.style.opacity = "1";
-    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "14px";
+    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "10px"; // 축소 패딩 위치에서 시작해 점프 방지
     card.style.position = "relative";
     const to = Math.min(card.offsetHeight, innerHeight - 24);
     const done = () => {
@@ -1601,14 +1601,14 @@
     if (morphing || mini.style.display === "block") return; // 다운로드 중이 아니어도 축소 가능
     const old = [head, selBtnRow, listEl, progEl, imgBtn, actions, ...(choiceRow ? [choiceRow] : [])];
     mini.style.display = "block";
-    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "14px";
+    mini.style.position = "absolute"; mini.style.left = "12px"; mini.style.right = "12px"; mini.style.top = "10px";
     card.style.position = "relative";
     if (root.activeElement && root.activeElement !== mini) mini.focus();
     panel.style.opacity = ".92";
-    const to = mini.offsetHeight + 28; // 미니 높이 + 카드 위아래 패딩(14+14), 확대 패널과 여백 통일
+    const to = mini.offsetHeight + 20; // 미니 높이 + 축소 카드 위아래 패딩(10+10)
     morphTo(to, old.filter((e) => e !== progEl), [mini], () => {
       old.forEach((e) => (e.style.display = "none"));
-      card.style.padding = "14px 12px"; // morph 중 mini inset(위 14·좌우 12)과 최종값 일치
+      card.style.padding = "10px 12px"; // 축소 상태는 위아래 여백을 줄인다 (morph 중 mini inset과 일치)
       mini.style.position = ""; mini.style.left = ""; mini.style.right = ""; mini.style.top = "";
       card.style.position = "";
     });
@@ -3051,12 +3051,14 @@
       if (!selected.size && !selectedImgs.size) return;
     }
     miniThumbs.replaceChildren();
+    miniThumbs.style.display = "none";
     const thumbUrls = [...(thumbSrc ? [thumbSrc] : []), ...selectedImgs];
     thumbUrls.slice(0, 8).forEach((u) => {
       const im = el("img", "width:48px;height:27px;object-fit:cover;border-radius:6px;flex:none;box-sizing:border-box");
-      im.alt = ""; im.onerror = () => im.remove(); im.src = u;
+      im.alt = ""; im.onerror = () => { im.remove(); if (!miniThumbs.children.length) miniThumbs.style.display = "none"; }; im.src = u;
       miniThumbs.append(im);
     });
+    if (miniThumbs.children.length) miniThumbs.style.display = "flex";
     const keyboardStart = !e.detail && root.activeElement === primaryBtn; // 키보드로 시작하면 비활성화로 포커스가 사라짐
     queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u));
     vidQueue.length = 0; vidQueued.clear();
