@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.104-dev";
+  const VER = "2.3.105-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -613,19 +613,24 @@
       catch { if (arr.length <= 100) return; arr = arr.slice(-Math.floor(arr.length / 2)); }
     }
   };
-  // 다운로드가 완료되면 바로 기록하고 항목 표시를 "다운로드 받음"으로 바꾼다
+  // 받음 표시는 아이콘으로만, 안 받은 항목은 아무것도 표시하지 않는다
+  const doneIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#30d158" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="rgba(48,209,88,.16)" stroke="none"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>`;
+  // 다운로드가 완료되면 바로 기록하고 항목에 받음 아이콘을 띄운다
   const markDone = (u, doneEl) => {
     try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); saveHist(); } catch {}
-    if (doneEl) doneEl.textContent = "다운로드 받음";
+    if (doneEl) { doneEl.innerHTML = doneIcon; doneEl.setAttribute("aria-label", "다운로드 받음"); }
   };
   const imgDoneEls = new Map(); // 이미지 주소 -> 받음 표시 요소
-  const makeDoneEl = (u) => el("small", rowSmallCss,
-    doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음");
+  const makeDoneEl = (u) => {
+    const d = el("span", "position:absolute;right:6px;top:6px;z-index:1;display:flex;box-sizing:border-box");
+    if (doneHist.has(histKey(u))) { d.innerHTML = doneIcon; d.setAttribute("aria-label", "다운로드 받음"); }
+    return d;
+  };
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
-  const thumbCss = "width:112px;height:58px;border-radius:8px;flex:none;box-sizing:border-box";
+  const thumbCss = "width:112px;height:50px;border-radius:8px;flex:none;box-sizing:border-box";
   const rowCssOf = (on) =>
-    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:1px 4px;border-radius:12px;font-size:13px;line-height:1.35;" +
+    "position:relative;display:grid;grid-template-columns:112px minmax(0,1fr);align-items:center;column-gap:6px;text-align:left;min-height:60px;flex:none;padding:5px 4px;border-radius:12px;font-size:13px;line-height:1.35;" +
     `border:0;cursor:pointer;width:100%;box-sizing:border-box;font:inherit;color:${C.text};` +
     `background:${on ? C.accentBg : C.row};box-shadow:${on ? `inset 0 0 0 1.5px ${C.accent},` : ""}inset 0 1px 0 rgba(255,255,255,${dark ? ".14" : ".5"})` +
     (forcedColors && on ? ";outline:2px solid Highlight;outline-offset:-2px" : ""); // 고대비에선 box-shadow가 사라져 선택 테두리를 outline으로 유지 (✓도 병행)
