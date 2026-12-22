@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.105-dev";
+  const VER = "2.3.106-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -961,7 +961,7 @@
         const o = sndCtx.createOscillator(), g = sndCtx.createGain();
         o.type = "sine"; o.frequency.value = freq;
         g.gain.setValueAtTime(0.0001, t + i * 0.14);
-        g.gain.exponentialRampToValueAtTime(0.5, t + i * 0.14 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.9, t + i * 0.14 + 0.02);
         g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.14 + 0.32);
         o.connect(g).connect(sndCtx.destination);
         o.start(t + i * 0.14); o.stop(t + i * 0.14 + 0.34);
