@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.93-dev";
+  const VER = "2.3.99-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -504,9 +504,9 @@
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
-  const head = el("div", "position:relative;box-sizing:border-box;padding-right:84px;min-height:32px;touch-action:none;cursor:grab");
+  const head = el("div", "position:relative;box-sizing:border-box;padding-right:124px;min-height:32px;touch-action:none;cursor:grab");
   head.addEventListener("pointerdown", (e) => { // 제목 영역 드래그로 패널 이동
-    if (e.target === closeBtn || e.target.closest?.("#_dl_vib")) return;
+    if (e.target === closeBtn || e.target.closest?.("#_dl_vib,#_dl_snd")) return;
     const r = panel.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     panel.style.transform = "none";
@@ -550,13 +550,27 @@
   // 다른 파일이 같은 기록으로 겹쳐 안 받은 파일도 "받음"으로 뜨고 자동 시작까지
   // 막힌다. 서명·만료·추적 파라미터만 빼고 나머지 쿼리는 순서와 무관하게 넣는다
   // (쿼리가 없거나 서명뿐이면 기존 키와 같아 옛 기록도 그대로 맞는다)
+  // 받은 기록 키는 주소 대신 짧은 해시로 저장한다 (20000개여도 300KB 안팎)
+  const histHash = (str) => { // cyrb53
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  };
   const histKey = (u) => { try { const x = new URL(u);
+    // 토큰·서명 쿼리로만 영상을 구분하는 사이트가 있어, 다른 영상이 같은 기록으로
+    // 겹치지 않게 토큰류도 키에 넣는다. 추적·만료 시각만 뺀다
     const q = [...x.searchParams].filter(([k]) =>
-      !/^(?:x-amz-|x-goog-|utm_)/i.test(k) &&
-      !/^(?:token|access[_-]?token|auth|signature|sig|expires?|exp|policy|key[_-]?pair[_-]?id|hdnea|hdnts|__token__|se|st|sp|sv|sr|skoid|sktid|skt|ske|sks|skv|fbclid|gclid)$/i.test(k))
+      !/^(?:utm_)/i.test(k) &&
+      !/^(?:expires?|exp|fbclid|gclid)$/i.test(k))
       .sort(([a, av], [b, bv]) => a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0)
       .map(([k, v]) => k + "=" + v).join("&");
-    return x.host + x.pathname + (q ? "?" + q : ""); } catch { return u; } };
+    return histHash(x.host + x.pathname + (q ? "?" + q : "")); } catch { return histHash(u); } }; // 호스트가 다른 같은 경로도 다른 영상으로 구분
   // FILE 확장자는 경로 끝을 먼저 본다. 주소 전체에서 찾으면 .webm 파일도 서명 쿼리의 file=video.mp4 때문에 .mp4로 저장된다.
   // 경로에 확장자가 없을 때만 쿼리·해시의 확장자를 쓴다 (/download?file=video.webm 형태)
   const fileExt = (u) => {
@@ -564,13 +578,19 @@
     return ((path.match(/\.(mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)$/i) ||
       rest.join("?").match(/\.(mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)(?:[&#;]|$)/i) || [, "mp4"])[1]).toLowerCase();
   };
-  const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
+  const doneHist = (() => { try {
+    const raw = localStorage.getItem("_dl_done") || "";
+    const v = raw.startsWith("[") ? JSON.parse(raw) : raw.split("\n").filter(Boolean);
+    // 옛 기록(주소 그대로)은 해시로 바꿔 새 키와 맞춘다 (호스트 없는 옛 키는 맞지 않을 수 있다)
+    return new Set((Array.isArray(v) ? v : []).filter((k) => typeof k === "string" && k)
+      .map((k) => k.includes("/") ? histHash(k) : k));
+  } catch { return new Set(); } })();
   // 받은 기록은 최대 20000개. 저장 공간이 모자라면 절반씩 줄여 다시 저장한다
   // (그냥 실패하면 기록 전체가 저장되지 않아 전부 "안 받음"으로 돌아간다)
   const saveHist = () => {
     let arr = [...doneHist].slice(-20000);
     for (;;) {
-      try { localStorage.setItem("_dl_done", JSON.stringify(arr)); return; }
+      try { localStorage.setItem("_dl_done", arr.join("\n")); return; } // JSON 장식 없이 줄바꿈으로만 잇는다
       catch { if (arr.length <= 100) return; arr = arr.slice(-Math.floor(arr.length / 2)); }
     }
   };
@@ -580,6 +600,21 @@
     if (doneEl) doneEl.textContent = "다운로드 받음";
   };
   const imgDoneEls = new Map(); // 이미지 주소 -> 받음 표시 요소
+  // 받음 표시를 누르면 기록을 켜고 끈다. 크롬 다운로드 확인을 안 눌러 실제로는
+  // 저장 안 됐는데 기록만 남은 경우, 여기서 직접 지울 수 있다 (저장 여부는 브라우저가 알려주지 않음)
+  const makeDoneEl = (u, wrapCss) => {
+    const d = el("small", wrapCss + `;font-size:11px;color:${C.sub};cursor:pointer`,
+      doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음");
+    d.title = "눌러서 받음 기록 켜기/끄기";
+    d.onclick = (e) => {
+      e.stopPropagation();
+      const k = histKey(u);
+      if (doneHist.has(k)) { doneHist.delete(k); d.textContent = "다운로드 안 받음"; }
+      else { doneHist.add(k); d.textContent = "다운로드 받음"; }
+      saveHist();
+    };
+    return d;
+  };
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const thumbCss = "width:112px;height:58px;border-radius:8px;flex:none;box-sizing:border-box";
@@ -737,8 +772,7 @@
     meta.append(
       el("b", wrap + ";font-size:13px;font-weight:600", fileName),
       (() => { const r = el("small", wrap + `;font-size:11px;color:${C.sub}`, `해상도 ${resHint || "확인 중"}`); meta._res = r; return r; })(),
-      (() => { const d = el("small", wrap + `;font-size:11px;color:${C.sub}`,
-        doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음"); b._doneEl = d; return d; })()
+      (() => { const d = makeDoneEl(c.u, wrap); b._doneEl = d; return d; })()
     );
     if (thumbSrc) {
       const thumb = el("img",
@@ -912,6 +946,46 @@
   };
   syncVibBtn();
   head.append(vibBtn);
+  // 완료 소리 선택 (진동과 따로, 기본 꺼짐, 사이트별 저장)
+  let sndOn = false, sndCtx = null;
+  try { sndOn = localStorage.getItem("_dl_snd") === "1"; } catch {}
+  const playDoneSound = () => {
+    try {
+      sndCtx = sndCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (sndCtx.state === "suspended") sndCtx.resume();
+      const t = sndCtx.currentTime;
+      [880, 1318.5].forEach((freq, i) => {
+        const o = sndCtx.createOscillator(), g = sndCtx.createGain();
+        o.type = "sine"; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t + i * 0.14);
+        g.gain.exponentialRampToValueAtTime(0.18, t + i * 0.14 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.14 + 0.32);
+        o.connect(g).connect(sndCtx.destination);
+        o.start(t + i * 0.14); o.stop(t + i * 0.14 + 0.34);
+      });
+    } catch {}
+  };
+  const sndBtn = el("button",
+    `width:44px;height:44px;margin:-6px 0 0 0;border:0;cursor:pointer;position:absolute;right:80px;top:0;box-sizing:border-box;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%`);
+  sndBtn.id = "_dl_snd";
+  const sndIcon = (on) => `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/>${on ? '<path d="M15.5 9.5a3.6 3.6 0 0 1 0 5M18 7a7 7 0 0 1 0 10"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;
+  const syncSndBtn = () => {
+    sndBtn.innerHTML = sndIcon(sndOn);
+    sndBtn.style.background = sndOn ? C.accentBg : "transparent";
+    sndBtn.style.color = sndOn ? C.accent : C.sub;
+    sndBtn.style.opacity = sndOn ? "1" : ".65";
+    sndBtn.setAttribute("aria-pressed", sndOn ? "true" : "false");
+    sndBtn.setAttribute("aria-label", sndOn ? "완료 소리 끄기" : "완료 소리 켜기");
+    sndBtn.title = sndOn ? "완료 소리 켜짐" : "완료 소리 꺼짐";
+  };
+  sndBtn.onclick = () => {
+    sndOn = !sndOn;
+    try { localStorage.setItem("_dl_snd", sndOn ? "1" : "0"); } catch {}
+    syncSndBtn();
+    if (sndOn) playDoneSound(); // 켠 걸 바로 들을 수 있게
+  };
+  syncSndBtn();
+  head.append(sndBtn);
   // 이미지 추출: 페이지 이미지·포스터·현재 화면을 골라 저장
   const imgBtn = el("button",
     `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
@@ -1147,7 +1221,7 @@
         el("b", wrap + ";font-size:13px;font-weight:600",
           title + "_" + (i + 1) + "." + iExt),
         resEl,
-        (() => { const d = el("small", wrap + `;font-size:11px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음"); imgDoneEls.set(u, d); return d; })()
+        (() => { const d = makeDoneEl(u, wrap); imgDoneEls.set(u, d); return d; })()
       );
       thumb.addEventListener("load", () => {
         if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
@@ -1353,7 +1427,13 @@
         artwork: thumbSrc ? [{ src: thumbSrc }] : [],
       });
       navigator.mediaSession.playbackState = "playing";
-      if (pct != null) navigator.mediaSession.setPositionState({ duration: 100, position: pct, playbackRate: 1 });
+      if (pct != null) {
+        // 재생 속도를 1로 두면 바가 숫자보다 혼자 앞서 올라간다. 속도를 0으로 고정하고
+        // 위치만 실제 진행률로 갱신해 숫자와 바를 맞춘다 (0을 거부하면 아주 느린 속도로)
+        const pos = Math.round(Math.min(1, Math.max(0, frac)) * 1000);
+        try { navigator.mediaSession.setPositionState({ duration: 1000, position: pos, playbackRate: 0 }); }
+        catch { navigator.mediaSession.setPositionState({ duration: 1000, position: pos, playbackRate: 0.001 }); }
+      }
     } catch {}
   };
   const announce = (txt) => { // 같은 문구 반복 시에도 라이브 영역이 다시 알리게 끝 공백을 번갈아 붙임
@@ -1371,6 +1451,7 @@
     statusEl.textContent = txt;
     if (say) announce(txt);
     if (say && vibOn && /^완료/.test(txt)) try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {}
+    if (say && sndOn && /^완료/.test(txt)) playDoneSound();
     mediaBar(txt, frac, say); // 진행·완료·실패를 미디어 바에도 표시
     miniPct.textContent = frac != null ? `↓ ${Math.round(Math.min(1, Math.max(0, frac)) * 100)}%` : "↓ " + txt.split(" · ")[0]; // 압축 해제된 본문이 Content-Length보다 크면 100%를 넘겨 표시됐다
     const retrying = /재시도/.test(txt);
@@ -2674,6 +2755,7 @@
           } else {
             await downloadFile(item, itemCtrl, tag);
           }
+          if (controller.signal.aborted) throw new Error("stop"); // 취소 뒤에는 받음 기록을 남기지 않음
           results.push({ status: "fulfilled" });
           markDone(item.u, rows[itemIdx] && rows[itemIdx]._doneEl); // 완료 즉시 "다운로드 받음" 표시
         } catch (err) {
