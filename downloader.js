@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.0";
+  const VER = "2.5.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1142,7 +1142,14 @@
       real.sort((a, b) => b[1] - a[1]);
       return real.length ? real[0][0] : "";
     };
+    // 미리보기 썸네일 제외: 영상 포스터·대표 썸네일과 같은 주소, 플레이어 안에 든 이미지
+    const thumbSet = new Set(thumbSrcs.map((u) => { try { return new URL(u, doc.baseURI).href; } catch { return u; } }));
+    doc.querySelectorAll("video[poster]").forEach((v) => { try { thumbSet.add(new URL(v.poster, doc.baseURI).href); } catch {} });
     doc.querySelectorAll("img").forEach((im) => {
+      try { if (thumbSet.has(new URL(im.currentSrc || im.src, doc.baseURI).href)) return; } catch {}
+      let box = im.parentElement;
+      for (let d = 0; box && d < 3; d++, box = box.parentElement)
+        if (box.querySelector(":scope > video")) return; // 플레이어 껍데기 안 미리보기 이미지
       // 배너·광고·로고·아이콘 제외, 받을 만한 이미지만
       const srcLow = (im.currentSrc || im.src || "").toLowerCase();
       // 지연 로딩은 진짜 주소가 data-*에만 있고 src는 1x1·흐린 미리보기인 경우가 많다.
