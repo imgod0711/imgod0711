@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.2-dev";
+  const VER = "2.4.7-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -323,7 +323,7 @@
     searching.id = "_v";
     searching._r = true; // 탐색 중 재실행하면 패널이 중복으로 쌓이지 않게
     searching.style.cssText =
-      "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+      "position:fixed!important;top:24px;top:max(24px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
       "z-index:2147483647;background:" + (dark ? "rgba(28,28,30," : "rgba(250,250,252,") + bgAlpha + ");color:" + (dark ? "#f5f5f7" : "#1c1c1e") + ";border-radius:16px;cursor:pointer;" +
       "-webkit-backdrop-filter:" + panelBlur + ";backdrop-filter:" + panelBlur + ";" + // 본 패널과 같은 유리 재질 (투명도 줄이기 설정도 함께 따름)
       "padding:14px 18px;font:15px system-ui,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%;box-shadow:0 12px 40px rgba(0,0,0,.28);" +
@@ -347,7 +347,22 @@
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
   const nonAd = allCands.filter((c) => !c.ad); // 광고·프리뷰 후보 제외 (전부 광고여도 표시하지 않음, 빈 목록은 이미지 추출 흐름으로)
-  const list = nonAd.some((c) => c.sure) ? nonAd.filter((c) => c.sure) : nonAd; // 확실한 후보가 있으면 덜 확실한 건 숨긴다
+  const sureList = nonAd.some((c) => c.sure) ? nonAd.filter((c) => c.sure) : nonAd; // 확실한 후보가 있으면 덜 확실한 건 숨긴다
+  // 같은 영상은 한 줄로: 같은 폴더의 마스터/화질별 목록, 쿼리만 다른 주소는 점수 높은 것만 남긴다
+  const seenKey = new Set();
+  const list = sureList.filter((c) => {
+    let key = c.u;
+    try {
+      const p = new URL(c.u);
+      const dir = p.pathname.replace(/\/(?:(?:144|240|360|480|540|720|1080|1440|2160)p?|\d{3,4}p|hd|sd|uhd|fhd)(?=\/|$)/gi, "");
+      let stem = (dir.split("/").pop() || "").replace(/\.[^.]+$/, "").replace(/[-_]?(?:\d{3,4}p?|hd|sd|uhd|fhd)$/i, "");
+      if (/^(?:master|playlist|index|chunklist.*|variant.*|stream.*|video|media)$/i.test(stem)) stem = ""; // 흔한 목록 이름은 같은 영상으로 본다
+      key = p.origin + dir.replace(/\/[^/]*$/, "/") + stem + "|" + c.type;
+    } catch {}
+    if (seenKey.has(key)) return false;
+    seenKey.add(key);
+    return true;
+  });
 
   // ================= 제목 찾기 =================
   const titles = new Map();
@@ -507,7 +522,7 @@
     "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
     "width:min(560px,calc(100% - 24px));max-height:calc(100vh - 24px);" +
     "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
-    "margin:0;padding:0;inset:auto;border:0;background:transparent;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
+    "margin:0;padding:0;inset:auto;border:0!important;background:transparent!important;box-shadow:none!important;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
   panel.style.width = panelW;
   panel.style.left = panelLeft;
   panel.style.colorScheme = dark ? "dark" : "light"; // 패널 테마와 스크롤바 등 시스템 렌더링 색을 맞춤 (사이트 테마와 달라도 패널 안은 일관)
@@ -522,7 +537,7 @@
   // 인라인 스타일로는 못 거는 상태 규칙만 섀도우 스타일로: 탭 하이라이트·더블탭 줌 지연·길게 눌러 텍스트 선택/썸네일 드래그 간섭 제거, 키보드 포커스 링 보장, 비활성 버튼은 클릭 커서 제거, 인쇄 시 패널 숨김
   card.className = "glass";
   root.append(el("style", null,
-    `@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible,[role="checkbox"]:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}` +
+    `:host{background:transparent!important;border:0!important;box-shadow:none!important}:host::backdrop{background:transparent!important}@media print{:host{display:none!important}}button{-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none}button img{pointer-events:none}button:focus-visible,[role="checkbox"]:focus-visible{outline:2px solid ${C.accent};outline-offset:2px}button:disabled{cursor:default!important}` +
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
@@ -740,8 +755,17 @@
         try { r.body?.cancel(); } catch {}
         return !ct.includes("text/html");
       } else head = await r.text();
-      if (c.type === "HLS") return head.includes("#EXTM3U");
-      if (c.type === "DASH") return head.includes("<MPD"); // 오류 페이지가 mpd 후보로 표시되지 않게
+      if (c.type === "HLS" || c.type === "DASH") {
+        // 확인하면서 해상도를 찾으면 목록에 바로 갱신한다 (가장 큰 해상도 기준)
+        const dims = c.type === "HLS"
+          ? [...head.matchAll(/RESOLUTION=(\d+)x(\d+)/gi)].map((m) => [+m[1], +m[2]])
+          : [...head.matchAll(/\bwidth="(\d+)"[^>]*\bheight="(\d+)"/gi)].map((m) => [+m[1], +m[2]]);
+        if (dims.length && c._resEl) {
+          const [w, h] = dims.sort((a, b) => b[0] * b[1] - a[0] * a[1])[0];
+          c._resEl.textContent = `해상도 ${w}×${h}`;
+        }
+        return c.type === "HLS" ? head.includes("#EXTM3U") : head.includes("<MPD");
+      }
       const low = head.trimStart().toLowerCase();
       // mp4·webm·mov·mkv는 마크업·JSON·플레이리스트 텍스트로 시작할 수 없다. API가
       // <Error> XML이나 주석으로 시작하는 HTML 오류를 200으로 돌려주는 서버에선
@@ -784,7 +808,7 @@
     const fileName = title + "." + ext; // 항목 표시에서 도메인 제외 (저장 파일명은 도메인_제목 유지)
     meta.append(
       el("b", rowTitleCss, fileName),
-      (() => { const r = el("small", rowSmallCss, `해상도 ${resHint || "확인 중"}`); meta._res = r; return r; })(),
+      (() => { const r = el("small", rowSmallCss, `해상도 ${resHint || "확인 중"}`); meta._res = r; b._resEl = r; c._resEl = r; return r; })(),
       (() => { const d = makeDoneEl(c.u); b._doneEl = d; return d; })()
     );
     if (thumbSrc) {
@@ -1409,7 +1433,7 @@
     if (e.composedPath ? e.composedPath().includes(panel) : e.target === panel) return;
     // 모든 화면에서 스크롤하면 축소 패널로 변경
     // 스크롤로는 닫지 않는다. ✕를 누를 때까지 축소만 된다.
-    if (!panel._r && imgShown && miniPct.textContent === "선택 중") miniPct.textContent = "이미지"; // 완료·실패 문구는 덮지 않음
+    if (!panel._r && imgShown && miniPct.textContent === "선택 중") miniPct.textContent = "이미지 선택 중"; // 완료·실패 문구는 덮지 않음
     collapse();
   };
   addEventListener("scroll", onScroll, { passive: true, capture: true });
@@ -1593,7 +1617,7 @@
         // 재시도마다 요청 형태를 바꿔 CORS/Referer 차단을 우회 시도
         credentials: attempt === 1 ? "omit" : undefined,
         referrerPolicy: attempt === 1 ? "no-referrer" : undefined,
-        headers: range && attempt < 2 ? { Range: "bytes=" + range.join("-") } : undefined,
+        headers: range && attempt < 2 ? { Range: "bytes=" + range[0] + "-" + (range[1] ?? "") } : undefined,
       });
       ts.headers(); // 헤더가 왔으면 본문은 걸리는 만큼 받는다 (취소 연결은 유지)
       if (!res.ok) { retryAfter = retryAfterMs(res.headers.get("retry-after")); try { res.body?.cancel(); } catch {} fail(res.status); }
@@ -2599,10 +2623,45 @@
   async function downloadFile(candItem, ctrl, suffix = "") {
     let bytes = 0, shown = 0, total = 0;
     const samples = [];
-    const buf = await fetchBuf(candItem.u, ctrl, null, (d, t) => {
-      bytes += d; if (t) total = t;
+    const parts = [];
+    // 일시정지하면 실제로 전송을 끊고, 재개하면 받은 지점부터 이어받는다
+    for (;;) {
+      const startAt = bytes;
+      const snapParts = parts.length;
+      const res2 = await fetchRetry(candItem.u, ctrl, async (res) => {
+        parts.length = snapParts; bytes = startAt; // 재시도하면 이번 시도분을 되돌려 이중으로 붙지 않게
+        if (startAt && res.status === 200) { /* Range 무시 서버: 받은 만큼 버리고 이어받는다 */ }
+        else if (startAt && res.status !== 206) fail(res.status);
+        const cl = +(res.headers.get("content-length") || 0);
+        if (cl) total = startAt && res.status === 206 ? startAt + cl : cl;
+        const reader = res.body?.getReader();
+        if (!reader) {
+          const b = new Uint8Array(await res.arrayBuffer());
+          const take = startAt && res.status === 200 ? b.slice(startAt) : b;
+          parts.push(take); bytes += take.byteLength;
+          return "done";
+        }
+        let skip = startAt && res.status === 200 ? startAt : 0;
+        for (;;) {
+          if (panel._paused && !ctrl.signal.aborted) { try { await reader.cancel(); } catch {} return "paused"; }
+          const { done, value } = await withIdle(reader.read(), () => reader.cancel());
+          if (done) return "done";
+          let v = value;
+          if (skip) { if (v.byteLength <= skip) { skip -= v.byteLength; continue; } v = v.slice(skip); skip = 0; }
+          parts.push(v); bytes += v.byteLength;
+          onFileBytes(v.byteLength);
+        }
+      }, 0, startAt ? [startAt] : null);
+      if (res2 === "done") break;
+      while (panel._paused && !ctrl.signal.aborted) await sleep(200);
+      if (ctrl.signal.aborted) fail("stop");
+      samples.length = 0;
+    }
+    const buf = new Uint8Array(bytes);
+    { let off = 0; for (const p of parts) { buf.set(p, off); off += p.byteLength; } }
+    function onFileBytes(d) {
       // HLS prog와 같은 기준: 일시정지·취소 뒤 늦게 온 바이트가 그 문구를 진행 문구로 덮지 않게
-      // (FILE은 일시정지해도 받던 파일은 계속 오므로 표시만 고정한다)
+      // (일시정지 중에는 전송이 끊겨 있어 늦게 온 바이트가 문구를 덮지 않게)
       if (panel._paused || ctrl.signal.aborted) return;
       const now = performance.now();
       if (now - shown < 150) return;
@@ -2614,7 +2673,7 @@
       const speed = now > tOld ? Math.max(0, (bytes - bOld) / 1048576 / ((now - tOld) / 1000)) : 0; // 재시도 롤백으로 받은 양이 줄면 음수 속도가 표시됐다
       const eta = total && speed > 0 ? " · " + fmtEta(Math.ceil(Math.max(0, total - bytes) / 1048576 / speed)) : "";
       setStatus(`${fmtSize(bytes)}${total ? " / " + fmtSize(total) : ""} · ${fmtSpeed(speed)}${eta}`, total ? bytes / total : null);
-    });
+    }
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
     if (/^(<[!?a-z]|[{[]|#extm3u)/.test(head)) fail("html"); // <Error> XML·주석으로 시작하는 HTML·플레이리스트 텍스트를 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
     let ext = fileExt(candItem.u);
