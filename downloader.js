@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.2";
+  const VER = "2.5.3-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -654,6 +654,10 @@
     return d;
   };
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
+  const selectedImgs = new Set();
+  let imgUrls = [];
+  const imgRows = [];
+  let syncImgAllBtn = () => {}, syncImgOnlyBtn = () => {};
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const thumbCss = "width:112px;height:50px;border-radius:8px;flex:none;box-sizing:border-box";
   const phCss = thumbCss + `;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};font-size:16px`; // ▶ 자리표시 규격 통일
@@ -687,21 +691,38 @@
     });
     if (typeof selRow !== "undefined") {
       const eligible = list.map((_, i) => i).filter((i) => probeOk[i]);
-      const all = eligible.length > 0 && eligible.every((i) => selected.has(i));
+      const all = (eligible.length > 0 || imgUrls.length > 0) &&
+        eligible.every((i) => selected.has(i)) && imgUrls.every((u) => selectedImgs.has(u));
       selRow.textContent = all ? "전체 해제" : "전체 선택";
       selRow.style.background = all ? C.accent : C.accentBg; // 활성화/비활성화 구분
       selRow.style.color = all ? "#fff" : C.accent;
+      syncImgAllBtn();
     }
     if (!addImgBtn.hidden) syncAddImgBtn();
     if (!panel._r) syncPrimaryBtn(); // 다운로드 중 이미지 선택이 버튼 문구를 덮지 않게
   };
+  const setImgsSelected = (on) => {
+    imgUrls.forEach((u) => { if (on) selectedImgs.add(u); else selectedImgs.delete(u); });
+    imgRows.forEach(({ b, check, u }) => {
+      const sel = selectedImgs.has(u);
+      if (b._on === sel) return;
+      b._on = sel;
+      b.style.cssText = rowCss(sel);
+      b.setAttribute("aria-checked", sel ? "true" : "false");
+      check.style.visibility = sel ? "visible" : "hidden";
+    });
+    syncImgAllBtn();
+  };
   const selRow = el("button", pillCss, "전체 선택");
   selRow.onclick = () => {
-    // 다운로드 중에도 전체 선택 가능 (+로 추가)
+    // 다운로드 중에도 전체 선택 가능 (+로 추가). 이미지도 함께 전체 선택/해제한다
     const eligible = list.map((_, i) => i).filter((i) => probeOk[i]); // 숨겨진 확인 실패 후보까지 받으려 하지 않게
-    if (eligible.length && eligible.every((i) => selected.has(i))) selected.clear();
-    else eligible.forEach((i) => selected.add(i));
+    const all = (eligible.length > 0 || imgUrls.length > 0) &&
+      eligible.every((i) => selected.has(i)) && imgUrls.every((u) => selectedImgs.has(u));
+    if (all) { selected.clear(); setImgsSelected(false); }
+    else { eligible.forEach((i) => selected.add(i)); setImgsSelected(true); }
     refreshSelection();
+    if (!list.length && !panel._r) syncImgOnlyBtn();
   };
   const selBtnRow = el("div", "display:flex;gap:8px;margin-top:8px;box-sizing:border-box");
   selBtnRow.append(selRow);
@@ -930,8 +951,8 @@
     `flex:1;width:100%;min-width:0;${btnCss};background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font-size:15px`,
     list.length > 1 ? "전체 다운로드" : "다운로드"); // probe 끝나기 전에도 확정 문구로
   const syncPrimaryBtn = () => { // 주 버튼 문구·활성 상태를 한곳에서 맞춤
-    primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개)` :
-      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
+    primaryBtn.textContent = !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
+      selected.size + selectedImgs.size > 1 ? `다운로드 (${selected.size + selectedImgs.size}개)` :
       !selected.size && list.length > 1 ? "전체 다운로드" : "다운로드";
     primaryBtn.disabled = !selected.size && !selectedImgs.size && list.length <= 1;
     primaryBtn.style.opacity = primaryBtn.disabled ? ".45" : "1";
@@ -1024,7 +1045,6 @@
     `margin-top:8px;width:100%;${btnCss};box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.row};color:${C.text}`,
     "이미지 추출");
   let imgShown = false;
-  const selectedImgs = new Set();
   let imgCount = 0; // 이미지 파일명 중복 방지
   const IMG_EXT = "svg|jpe?g|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k"; // 표시·저장 확장자 같은 목록
   const saveImg = async (u) => { // 1=저장, 0=새 탭으로 열음(직접 저장 필요), -1=실패(팝업 차단 등)
@@ -1200,10 +1220,9 @@
         if (addUrl(u)) break; // 가짜·광고 주소면 다음 후보 순회
     });
     // 진짜 img 태그 이미지만 수집한다 (사용자 결정: picture·이미지 링크·og:image·포스터·배경 등 제외)
-    const imgUrls = [...urls]; // 전부 표시
-    const imgRows = [];
+    imgUrls = [...urls]; // 전부 표시
     const imgAllBtn = el("button", pillCss, "이미지 전체 선택");
-    const syncImgOnlyBtn = () => { // 동영상 없이 이미지만 받는 경우의 주 버튼
+    syncImgOnlyBtn = () => { // 동영상 없이 이미지만 받는 경우의 주 버튼
       primaryBtn.disabled = !selectedImgs.size;
       primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
       primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
@@ -1221,7 +1240,7 @@
           : `완료 · 이미지 ${r.saved}개 저장`, r.failed || r.opened || r.cancelled ? null : 1, true); // 전부 저장됐을 때만 완료로 표시
       };
     };
-    const syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
+    syncImgAllBtn = () => { // 깨진 이미지가 빠진 뒤에도 문구·색이 실제 선택과 맞게
       const all = imgUrls.length > 0 && imgUrls.every((u) => selectedImgs.has(u));
       imgAllBtn.textContent = all ? "이미지 전체 해제" : "이미지 전체 선택";
       imgAllBtn.style.background = all ? C.accent : C.accentBg;
@@ -1229,22 +1248,18 @@
     };
     imgAllBtn.onclick = () => {
       if (!imgUrls.length) return; // 전부 깨져 비면 every가 true라 문구만 뒤집힘
-      const all = imgUrls.every((u) => selectedImgs.has(u));
-      imgUrls.forEach((u) => { if (all) selectedImgs.delete(u); else selectedImgs.add(u); });
-      imgRows.forEach(({ b, check, u }) => {
-        const on = selectedImgs.has(u);
-        if (b._on === on) return;
-        b._on = on;
-        b.style.cssText = rowCss(on);
-        b.setAttribute("aria-checked", on ? "true" : "false");
-        check.style.visibility = on ? "visible" : "hidden";
-      });
-      syncImgAllBtn();
+      setImgsSelected(!imgUrls.every((u) => selectedImgs.has(u)));
+      refreshSelection();
       if (!addImgBtn.hidden) syncAddImgBtn();
       // 저장 중(panel._r) 선택을 바꿔도 비활성화한 저장 버튼이 다시 켜져 같은 이미지를 두 번 받지 않게
       if (!list.length && !panel._r) syncImgOnlyBtn();
     };
-    if (imgUrls.length > 1) { selRow.style.display = list.length > 1 ? "" : "none"; selBtnRow.append(imgAllBtn); imgAllBtn.animate([{opacity:0,transform:"translateX(12px)"},{opacity:1,transform:"none"}],{duration:240,easing:"ease-out"}); if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl); } // 전체 선택 옆에 추가
+    if (list.length + imgUrls.length > 1) {
+      selRow.style.display = "";
+      if (!selBtnRow.parentNode) card.insertBefore(selBtnRow, listEl);
+      if (list.length && imgUrls.length > 1) { selBtnRow.append(imgAllBtn); imgAllBtn.animate([{opacity:0,transform:"translateX(12px)"},{opacity:1,transform:"none"}],{duration:240,easing:"ease-out"}); } // 전체 선택 옆에 추가
+      refreshSelection();
+    }
     imgUrls.forEach((u, i) => {
       const b = el("div", rowCss(false));
       b.dataset.imgRow = "1";
@@ -1264,7 +1279,7 @@
           if (!list.length && !panel._r) syncImgOnlyBtn();
           else refreshSelection();
         }
-        syncImgAllBtn(); // 남은 이미지가 전부 선택 상태가 됐거나 전부 깨진 경우 문구·색 맞춤
+        refreshSelection(); // 남은 이미지가 전부 선택 상태가 됐거나 전부 깨진 경우 문구·색 맞춤
       };
       thumb.src = u;
       const meta = el("span", "flex:1;min-width:0;box-sizing:border-box");
@@ -1305,6 +1320,7 @@
       imgRows.push({ b, check, u });
       listEl.append(b);
     });
+    if (!list.length && imgUrls.length) syncImgOnlyBtn();
     if (!urls.size && !videoEl) setStatus("이미지를 찾지 못했어요", null, true);
   };
   const primaryRow = el("div", "display:flex;gap:8px;box-sizing:border-box");
@@ -1462,7 +1478,7 @@
     if (e.composedPath ? e.composedPath().includes(panel) : e.target === panel) return;
     // 모든 화면에서 스크롤하면 축소 패널로 변경
     // 스크롤로는 닫지 않는다. ✕를 누를 때까지 축소만 된다.
-    if (!panel._r && imgShown && miniPct.textContent === "선택 중") miniPct.textContent = "이미지 선택 중"; // 완료·실패 문구는 덮지 않음
+    if (!panel._r && selectedImgs.size && !selected.size && miniPct.textContent === "선택 중") miniPct.textContent = "이미지 선택 중"; // 완료·실패 문구는 덮지 않음
     collapse();
   };
   addEventListener("scroll", onScroll, { passive: true, capture: true });
@@ -2736,8 +2752,9 @@
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || panel._choosing || !list.length) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 다운로드가 겹침
-    if (!selected.size && !selectedImgs.size && list.length > 1) { // 아무것도 안 골랐으면 전체 다운로드
+    if (!selected.size && !selectedImgs.size && list.length > 1) { // 아무것도 안 골랐으면 전체 다운로드 (이미지 포함)
       list.forEach((_, i) => { if (probeOk[i] !== false) selected.add(i); });
+      setImgsSelected(true);
       refreshSelection();
     }
     if (!probeDone && selected.size) { // 확인 전에 시작하면 받을 수 없는 후보까지 받으려다 실패한다 (이미지만 저장은 기다리지 않음)
@@ -2778,7 +2795,7 @@
     queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u));
     vidQueue.length = 0; vidQueued.clear();
     [...selected].sort((a, b) => a - b).forEach((i) => { vidQueued.add(i); vidQueue.push(i); });
-    addImgBtn.hidden = !(imgShown || list.length > 1); if (!addImgBtn.hidden) syncAddImgBtn();
+    addImgBtn.hidden = !(imgUrls.length || list.length > 1); if (!addImgBtn.hidden) syncAddImgBtn();
     panel._r = true;
     failedAux = []; retryBtn.hidden = true;
     if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
@@ -3020,6 +3037,7 @@
       if (focusLost) closeBtn.focus();
     }
   };
+  imgBtn.onclick(); // 이미지도 자동으로 추출해서 영상과 함께 보여준다
   if (list.length === 1 && !histHas(list[0].u)) {
     if (list[0].sure) primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
     else probePromise.then((oks) => { if (oks[0] && panel.isConnected) primaryBtn.click(); });
