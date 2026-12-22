@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.13-dev";
+  const VER = "2.4.14-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1410,19 +1410,31 @@
       if (under && under !== panel) under.click();
     }, 350);
   };
-  // 가장 위에 뜨게: z-index 최대 + 항상 문서 맨 뒤 유지.
-  // (팝오버 최상위 레이어는 까만 반투명 박스가 생겨 쓰지 않는다)
+  // 순서상 가장 위에: 팝오버 최상위 레이어(top layer) + z-index 최대 + 문서 맨 뒤 유지.
+  // inset:auto를 넣으면 top/left가 덮여 화면 밖으로 밀리니 절대 넣지 않는다
+  panel.popover = "manual";
+  const bdStyle = doc.createElement("style");
+  bdStyle.textContent = "#_v{background:transparent!important;border:0!important;box-shadow:none!important}#_v::backdrop{background:transparent!important}";
+  doc.documentElement.append(bdStyle);
+  const showTop = () => { try { if (!panel.matches(":popover-open")) panel.showPopover(); } catch {} };
   doc.documentElement.append(panel);
+  showTop();
   const topObs = new MutationObserver(() => {
     if (!panel.isConnected) { topObs.disconnect(); return; }
     const host = doc.fullscreenElement || doc.documentElement;
-    if (panel.parentNode !== host || host.lastElementChild !== panel) host.append(panel);
+    if (panel.parentNode !== host || host.lastElementChild !== panel) {
+      try { panel.hidePopover(); } catch {}
+      host.append(panel);
+      showTop();
+    }
   });
   topObs.observe(doc.documentElement, { childList: true });
   doc.addEventListener("fullscreenchange", () => {
     if (!panel.isConnected) return;
     const host = doc.fullscreenElement || doc.documentElement;
+    try { panel.hidePopover(); } catch {}
     host.append(panel);
+    showTop();
   });
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
