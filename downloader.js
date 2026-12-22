@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.91-dev";
+  const VER = "2.3.92-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -504,9 +504,9 @@
     `.glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,${dark ? ".22" : ".55"}) 0%,rgba(255,255,255,0) 28%,rgba(255,255,255,0) 72%,rgba(255,255,255,${dark ? ".10" : ".30"}) 100%)}` +
     `.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 0 0 .5px rgba(255,255,255,${dark ? ".35" : ".7"}),inset 0 12px 24px -12px rgba(255,255,255,${dark ? ".35" : ".8"}),inset 0 -12px 24px -16px rgba(255,255,255,${dark ? ".18" : ".45"})}`), card);
 
-  const head = el("div", "position:relative;box-sizing:border-box;padding-right:44px;min-height:32px;touch-action:none;cursor:grab");
+  const head = el("div", "position:relative;box-sizing:border-box;padding-right:84px;min-height:32px;touch-action:none;cursor:grab");
   head.addEventListener("pointerdown", (e) => { // 제목 영역 드래그로 패널 이동
-    if (e.target === closeBtn) return;
+    if (e.target === closeBtn || e.target.closest?.("#_dl_vib")) return;
     const r = panel.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     panel.style.transform = "none";
@@ -881,13 +881,19 @@
   // 완료 진동 선택 (기본 꺼짐, 사이트별 저장). 켜면 완료 문구가 뜰 때 한 번 울린다
   let vibOn = false;
   try { vibOn = localStorage.getItem("_dl_vib") === "1"; } catch {}
+  // 제목 줄 오른쪽, 닫기 버튼 왼쪽에 작은 아이콘으로만 표시한다
   const vibBtn = el("button",
-    `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;box-sizing:border-box`);
+    `width:44px;height:44px;margin:-6px 0 0 0;border:0;cursor:pointer;position:absolute;right:40px;top:0;box-sizing:border-box;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%`);
+  vibBtn.id = "_dl_vib";
+  const vibIcon = (on) => `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="4" width="6" height="16" rx="1.6"/>${on ? '<path d="M5.5 9v6M3 10.5v3M18.5 9v6M21 10.5v3"/>' : '<path d="M4 4l16 16"/>'}</svg>`;
   const syncVibBtn = () => {
-    vibBtn.textContent = vibOn ? "완료 진동 켜짐" : "완료 진동 꺼짐";
-    vibBtn.style.background = vibOn ? C.accent : C.row;
-    vibBtn.style.color = vibOn ? "#fff" : C.text;
+    vibBtn.innerHTML = vibIcon(vibOn);
+    vibBtn.style.background = vibOn ? C.accentBg : "transparent";
+    vibBtn.style.color = vibOn ? C.accent : C.sub;
+    vibBtn.style.opacity = vibOn ? "1" : ".65";
     vibBtn.setAttribute("aria-pressed", vibOn ? "true" : "false");
+    vibBtn.setAttribute("aria-label", vibOn ? "완료 진동 끄기" : "완료 진동 켜기");
+    vibBtn.title = vibOn ? "완료 진동 켜짐" : "완료 진동 꺼짐";
   };
   vibBtn.onclick = () => {
     vibOn = !vibOn;
@@ -896,6 +902,7 @@
     if (vibOn) try { navigator.vibrate && navigator.vibrate(80); } catch {} // 켠 걸 바로 느낄 수 있게 짧게
   };
   syncVibBtn();
+  head.append(vibBtn);
   // 이미지 추출: 페이지 이미지·포스터·현재 화면을 골라 저장
   const imgBtn = el("button",
     `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
@@ -1172,7 +1179,7 @@
   };
   const primaryRow = el("div", "display:flex;gap:8px;box-sizing:border-box");
   primaryRow.append(primaryBtn, addImgBtn);
-  actions.append(primaryRow, subRow, retryBtn, vibBtn);
+  actions.append(primaryRow, subRow, retryBtn);
   card.append(imgBtn, actions);
 
   if (!list.length) {
