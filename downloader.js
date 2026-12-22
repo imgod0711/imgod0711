@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.2-dev";
+  const VER = "2.6.3-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -668,10 +668,11 @@
   // 전체 진행률: 선택된 영상+이미지(+보조 트랙)를 하나의 작업으로 보고
   // 받은 바이트 합 / 예상 총 바이트로 퍼센트를 계산한다 (개수 기준 아님).
   // 예상 용량은 직접 파일·이미지 Content-Length, HLS/DASH는 대역폭×길이 또는
-  // 조각 평균으로 추정하고, 끝나면 실제 크기로 보정한다. 추정이 바뀌어도
-  // 퍼센트가 뒤로 가지 않게 표시값은 단조 증가만 하고, 전부 끝나기 전엔 99%까지만 간다
+  // 조각 평균으로 추정하고, 끝나면 실제 크기로 보정한다. 퍼센트는 받은 양/전체 양
+  // 실제 비율 그대로 표시한다 (예상 용량이 커지면 퍼센트가 내려갈 수 있다).
+  // 전부 끝나기 전엔 99%까지만 간다
   let job = null;
-  const jobStart = () => { job = { items: new Map(), max: 0, samples: [], shown: 0, label: "" }; etaSmooth = 0; };
+  const jobStart = () => { job = { items: new Map(), samples: [], shown: 0, label: "" }; etaSmooth = 0; };
   const jobEntry = (key) => {
     if (!job) jobStart();
     if (!job.items.has(key)) job.items.set(key, { est: 0, got: 0, done: false, exact: false });
@@ -699,18 +700,24 @@
   const jobFail = (key) => { if (job) job.items.delete(key); }; // 실패한 항목은 분모에서 빼고 나머지로 계속 계산
   const jobTotals = () => {
     let got = 0, est = 0, unknown = 0, allDone = !!job && job.items.size > 0, approx = false;
-    if (job) for (const e of job.items.values()) {
-      got += e.got; est += Math.max(e.est, e.got);
-      if (!e.done) { allDone = false; if (!e.est) unknown++; else if (!e.exact) approx = true; }
+    if (job) {
+      // 크기를 모르는 항목이 분모에서 빠지면 퍼센트가 실제보다 크게 보인다.
+      // 아는 항목 평균을 임시 예상 용량으로 넣어 분모에 포함한다 (크기가 확인되면 교체)
+      let knownSum = 0, knownCnt = 0;
+      for (const e of job.items.values()) if (e.est > 0) { knownSum += Math.max(e.est, e.got); knownCnt++; }
+      const unknownEst = knownCnt ? knownSum / knownCnt : 0;
+      for (const e of job.items.values()) {
+        got += e.got;
+        est += Math.max(e.est || unknownEst, e.got);
+        if (!e.done) { allDone = false; if (!e.est) { unknown++; approx = true; } else if (!e.exact) approx = true; }
+      }
     }
     return { got, est, unknown, allDone, approx };
   };
   const jobFrac = () => {
     const { got, est, allDone } = jobTotals();
     if (!est) return null;
-    const raw = Math.min(allDone ? 1 : .99, got / est); // 전부 끝나기 전엔 100%로 보이지 않게
-    job.max = Math.max(job.max, raw); // 추정 보정으로 퍼센트가 뒤로 튀지 않게
-    return job.max;
+    return Math.min(allDone ? 1 : .99, got / est); // 실제 비율 그대로 (전부 끝나기 전엔 100%로 보이지 않게)
   };
   const jobReport = (force = false) => {
     if (!job || panel._paused) return; // 일시정지 문구 고정 (재개하면 다음 진행에서 갱신)
@@ -766,8 +773,12 @@
   };
   const jobAddSized = (key, u) => { // 크기 확인을 뒤에서 채워 넣는다 (실패하면 추정/보정으로 진행)
     jobAdd(key);
-    probeSize(u).then((n) => { if (n > 0 && job && job.items.has(key)) { jobEst(key, n, true); jobReport(); } }).catch(() => {});
+    return probeSize(u).then((n) => { if (n > 0 && job && job.items.has(key)) { jobEst(key, n, true); jobReport(); } }).catch(() => {});
   };
+  // 다운로드 시작 전에 크기 확인을 최대한 채워 분모가 처음부터 전체 용량에 가깝게 한다.
+  // 오래 걸리면 기다리지 않고 시작한다 (남은 확인은 뒤에서 계속 채워진다)
+  const jobPrefill = (waits) => waits.length
+    ? Promise.race([Promise.allSettled(waits), sleep(1500)]) : Promise.resolve();
   const thumbCss = "width:112px;height:50px;border-radius:8px;flex:none;box-sizing:border-box";
   const phCss = thumbCss + `;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};font-size:16px`; // ▶ 자리표시 규격 통일
   const rowCssOf = (on) =>
@@ -1290,8 +1301,13 @@
       closeBtn.style.display = "none";
     }
     resetImgJob();
-    enqueueImgs(urls); // 백그라운드 구조를 켜는 동안에도 이미지는 받기 시작
-    if (own) await startBackground();
+    if (own) {
+      const waits = urls.map((u) => jobAddSized("i:" + u, u)); // 분모를 처음부터 전체 용량에 가깝게
+      await startBackground();
+      await jobPrefill(waits);
+      jobReport(true);
+    }
+    enqueueImgs(urls);
     let res;
     try {
       res = await waitImgs();
@@ -3064,8 +3080,32 @@
     vidQueue.length = 0; vidQueued.clear();
     [...selected].sort((a, b) => a - b).forEach((i) => { vidQueued.add(i); vidQueue.push(i); });
     jobStart(); // 영상+이미지 전체를 하나의 작업으로 예상 용량 기준 퍼센트 계산
-    vidQueue.forEach((i) => { if (list[i].type === "FILE") jobAddSized("v:" + i, list[i].u); else jobAdd("v:" + i); });
-    queuedImgs.forEach((u) => jobAddSized("i:" + u, u));
+    // 시작 전에 크기·목록 추정을 최대한 채워 분모가 처음부터 전체 용량에 가깝게 한다.
+    // HLS/DASH는 목록을 미리 읽어 대역폭×길이 추정을 넣고, 결과는 60초 안에 시작하면 재사용한다
+    const parsedCache = new Map();
+    const sizeWaits = [];
+    let parseActive = 0; const parseWait = []; // 목록 미리 읽기도 한 번에 6개까지만
+    const parseGate = async (fn) => {
+      if (parseActive >= 6) await new Promise((r) => parseWait.push(r));
+      parseActive++;
+      try { return await fn(); } finally { parseActive--; parseWait.shift()?.(); }
+    };
+    vidQueue.forEach((i) => {
+      if (list[i].type === "FILE") { sizeWaits.push(jobAddSized("v:" + i, list[i].u)); return; }
+      jobAdd("v:" + i);
+      sizeWaits.push(parseGate(async () => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4000);
+        try {
+          const p = list[i].type === "HLS" ? await parsePlaylist(list[i].u, ctrl) : await parseDash(list[i].u, ctrl);
+          parsedCache.set(i, { p, at: Date.now() });
+          if (p.est) jobEst("v:" + i, p.est);
+          if (p.audio) jobAdd("v:" + i + "_a", p.audioEst || 0); // 보조 트랙도 분모에 미리 포함
+          if (p.subs) jobAdd("v:" + i + "_sub", p.subEst || 0);
+        } catch {} finally { clearTimeout(timer); } // 미리 읽기 실패는 실제 시작 때 다시 읽어 판단
+      }));
+    });
+    queuedImgs.forEach((u) => sizeWaits.push(jobAddSized("i:" + u, u)));
     panel._r = true;
     failedAux = []; retryBtn.hidden = true;
     if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
@@ -3092,8 +3132,10 @@
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
     resetImgJob();
-    enqueueImgs([...queuedImgs]); // 이미지도 영상과 동시에 병렬로 받기 시작 (영상 완료를 기다리지 않음)
     await startBackground();
+    await jobPrefill(sizeWaits); // 최대 1.5초만 기다리고 시작 (크기 확인은 뒤에서 계속 채워짐)
+    jobReport(true);
+    enqueueImgs([...queuedImgs]); // 이미지도 영상과 동시에 병렬로 받기 시작 (영상 완료를 기다리지 않음)
     try {
       const items = [];
       if (!vidQueue.length && !queuedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
@@ -3132,8 +3174,10 @@
         else controller.signal.addEventListener("abort", stopItem, { once: true });
         try {
           if (item.type === "HLS" || item.type === "DASH") {
-            const { segs, audio, subs, auxFailed: auxParseFailed = 0, live, est, audioEst, subEst } = item.type === "HLS"
-              ? await parsePlaylist(item.u, itemCtrl)
+            const cachedP = parsedCache.get(itemIdx);
+            const { segs, audio, subs, auxFailed: auxParseFailed = 0, live, est, audioEst, subEst } =
+              cachedP && Date.now() - cachedP.at < 60000 ? cachedP.p // 미리 읽은 목록 재사용 (오래됐으면 토큰 만료 우려로 다시 읽음)
+              : item.type === "HLS" ? await parsePlaylist(item.u, itemCtrl)
               : await parseDash(item.u, itemCtrl);
             auxFailed += auxParseFailed; // 목록 단계에서 빠진 오디오·자막도 완료 문구에 반영
             if (live) livePartial = true; // 라이브면 지금까지 나온 부분만 저장됨을 완료 문구에 알린다
