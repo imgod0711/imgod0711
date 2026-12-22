@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.1-dev";
+  const VER = "2.5.1";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1112,6 +1112,14 @@
     imgShown = true;
     imgBtn.style.display = "none"; // 추출 후 버튼 숨김
     const urls = new Set();
+    // 미리보기 썸네일 제외: 영상 포스터·대표 이미지와 같은 주소는 어느 경로로 와도 넣지 않는다.
+    // thumbSrcs는 페이지 앞쪽 img까지 포함하므로 그대로 쓰면 본문 이미지까지 빠진다
+    const thumbSet = new Set();
+    const addThumb = (u) => { if (!u) return; try { const x = new URL(u, doc.baseURI); x.hash = ""; thumbSet.add(x.href); } catch {} };
+    doc.querySelectorAll("video[poster]").forEach((v) => addThumb(v.poster));
+    ['meta[property="og:image" i]', 'meta[property="og:image:url" i]',
+      'meta[property="og:image:secure_url" i]', 'meta[name="twitter:image" i]',
+      'meta[name="twitter:image:src" i]'].forEach((sel) => addThumb((doc.querySelector(sel) || {}).content));
     const addUrl = (u) => { // 넣었으면 true: 가짜·광고 주소면 호출 쪽이 다음 후보를 시도한다
       if (!u || u.startsWith("data:")) return false;
       if (/banner|(?:^|[^a-z0-9])ad[sx]?[._/-]|promo|logo|icon|sprite|tracking|pixel/i.test(u)) return false;
@@ -1121,7 +1129,7 @@
       // 페이지에서 엉뚱한 곳을 요청해 멀쩡한 이미지가 깨진 것으로 빠진다
       try { const xu = new URL(u, doc.baseURI || location.href);
         if (/^(?:javascript|vbscript|data|about|chrome):$/.test(xu.protocol)) return false; // 영상 후보와 같은 기준: 가짜 주소는 새 탭으로 열어도 받을 이미지가 없다
-        xu.hash = ""; urls.add(xu.href); return true; } catch { return false; }
+        xu.hash = ""; if (thumbSet.has(xu.href)) return false; urls.add(xu.href); return true; } catch { return false; }
     };
     const srcsetBest = (ss) => { // srcset에서 가장 큰 후보
       if (!ss) return "";
@@ -1142,14 +1150,17 @@
       real.sort((a, b) => b[1] - a[1]);
       return real.length ? real[0][0] : "";
     };
-    // 미리보기 썸네일 제외: 영상 포스터·대표 썸네일과 같은 주소, 플레이어 안에 든 이미지
-    const thumbSet = new Set(thumbSrcs.map((u) => { try { return new URL(u, doc.baseURI).href; } catch { return u; } }));
-    doc.querySelectorAll("video[poster]").forEach((v) => { try { thumbSet.add(new URL(v.poster, doc.baseURI).href); } catch {} });
     doc.querySelectorAll("img").forEach((im) => {
-      try { if (thumbSet.has(new URL(im.currentSrc || im.src, doc.baseURI).href)) return; } catch {}
+      // 플레이어 껍데기 안 미리보기 이미지: 영상과 겹쳐 표시될 때만 제외한다
+      // (영상 근처 본문 이미지까지 빼지 않게)
       let box = im.parentElement;
-      for (let d = 0; box && d < 3; d++, box = box.parentElement)
-        if (box.querySelector(":scope > video")) return; // 플레이어 껍데기 안 미리보기 이미지
+      for (let d = 0; box && d < 3; d++, box = box.parentElement) {
+        const v = box.querySelector(":scope > video");
+        if (!v) continue;
+        const a = im.getBoundingClientRect(), b = v.getBoundingClientRect();
+        if (a.width && b.width && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) return;
+        break;
+      }
       // 배너·광고·로고·아이콘 제외, 받을 만한 이미지만
       const srcLow = (im.currentSrc || im.src || "").toLowerCase();
       // 지연 로딩은 진짜 주소가 data-*에만 있고 src는 1x1·흐린 미리보기인 경우가 많다.
