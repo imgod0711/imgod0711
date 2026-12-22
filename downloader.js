@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.3";
+  const VER = "2.5.5-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -785,10 +785,17 @@
         return !ct.includes("text/html");
       } else head = await r.text();
       if (c.type === "HLS" || c.type === "DASH") {
-        // 확인하면서 해상도를 찾으면 목록에 바로 갱신한다 (가장 큰 해상도 기준)
-        const dims = c.type === "HLS"
+        // 확인하면서 해상도를 찾으면 목록에 바로 갱신한다 (가장 큰 해상도 기준).
+        // DASH는 속성 순서가 정해져 있지 않아 height가 먼저 오거나 작은따옴표·
+        // maxWidth/maxHeight로 적힌 MPD는 해상도를 놓쳐 "확인 중"으로 남았다
+        // (parseDash areaOf와 같은 기준). 0×0 표기는 해상도가 아니므로 뺀다
+        const dims = (c.type === "HLS"
           ? [...head.matchAll(/RESOLUTION=(\d+)x(\d+)/gi)].map((m) => [+m[1], +m[2]])
-          : [...head.matchAll(/\bwidth="(\d+)"[^>]*\bheight="(\d+)"/gi)].map((m) => [+m[1], +m[2]]);
+          : [...head.matchAll(/\b(?:max)?width\s*=\s*["'](\d+)["'][^>]*\b(?:max)?height\s*=\s*["'](\d+)["']/gi)]
+              .map((m) => [+m[1], +m[2]])
+              .concat([...head.matchAll(/\b(?:max)?height\s*=\s*["'](\d+)["'][^>]*\b(?:max)?width\s*=\s*["'](\d+)["']/gi)]
+                .map((m) => [+m[2], +m[1]])))
+          .filter(([w, h]) => w > 0 && h > 0);
         if (dims.length && c._resEl) {
           const [w, h] = dims.sort((a, b) => b[0] * b[1] - a[0] * a[1])[0];
           c._resEl.textContent = `해상도 ${w}×${h}`;
@@ -2766,7 +2773,13 @@
       if (!selected.size && !selectedImgs.size) return;
     }
     const already = [...selected].filter((i) => histHas(list[i].u));
-    if (already.length) {
+    if (panel._autoAll) { // 다중 자동 다운로드: 이미 받은 영상·이미지는 빼고 안 받은 것만 전부 받는다
+      panel._autoAll = false;
+      already.forEach((i) => selected.delete(i));
+      [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); });
+      refreshSelection();
+      if (!selected.size && !selectedImgs.size) return;
+    } else if (already.length) {
       panel._choosing = true;
       const choice = await new Promise((resolve) => {
         const row = el("div", "display:flex;gap:8px;margin-top:8px;box-sizing:border-box");
@@ -3038,7 +3051,10 @@
     }
   };
   try { imgBtn.onclick(); } catch {} // 이미지도 자동으로 추출해서 영상과 함께 보여준다. 추출 실패가 영상 다운로드를 막지 않게
-  if (list.length === 1 && !histHas(list[0].u)) {
+  if (list.length > 1) { // 다중일 때도 이미지를 포함해 전부 자동으로 다운로드 (이미 받은 건 제외)
+    panel._autoAll = true;
+    primaryBtn.click();
+  } else if (list.length === 1 && !histHas(list[0].u)) {
     if (list[0].sure) primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
     else probePromise.then((oks) => { if (oks[0] && panel.isConnected) primaryBtn.click(); });
   }
