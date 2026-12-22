@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.81-dev";
+  const VER = "2.3.89-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -136,7 +136,12 @@
     // 반대로 video 요소라는 이유만으로 붙인 FILE(! 없음)은 .m3u8 확장자를 이기지 않는다
     const exp = !!(known && known.endsWith("!"));
     const type = exp ? known.slice(0, -1)
-      : m ? (m[1].toLowerCase() === "m3u8" ? "HLS" : m[1].toLowerCase() === "mpd" ? "DASH" : "FILE") : known;
+      : m ? (m[1].toLowerCase() === "m3u8" ? "HLS" : m[1].toLowerCase() === "mpd" ? "DASH" : "FILE") : known.replace("?", "");
+    // 확실한 후보만 보여준다(사용자 결정): type 표기, 실제 재생 중인 video 요소,
+    // 경로에 확장자가 있는 주소는 확실하고, 확장자 없는 메타 표기(FILE?)나
+    // 쿼리 속 확장자만으로는 확실하지 않다. 확실한 후보가 있으면 나머지는 숨긴다
+    let sure = exp || known === "FILE";
+    try { sure = sure || /\.(?:m3u8|mpd|mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)$/i.test(new URL(u).pathname); } catch {}
     let s = score + (type === "FILE" ? 0 : 20);
     const low = u.toLowerCase();
     if (/master|playlist|index|main|stream/.test(low)) s += 8;
@@ -153,8 +158,8 @@
     // 같은 주소가 먼저 확장자 기준(FILE)으로 높은 점수로 들어와 있어도, 뒤늦게 온
     // type 표기가 종류를 바로잡아야 한다. 반대로 표기로 정해진 종류는 점수 높은
     // 확장자 기준 수집이 덮지 못하게 한다 (점수는 높은 쪽을 유지)
-    if (!prev || (exp && !prev.exp) || (exp === !!prev.exp && prev.score < s))
-      cand.set(u, { u, type, score: prev ? Math.max(prev.score, s) : s, ad: isAd, exp });
+    if (!prev || (exp && !prev.exp) || (sure && !prev.sure && (exp || !prev.exp)) || (exp === !!prev.exp && prev.score < s))
+      cand.set(u, { u, type, score: prev ? Math.max(prev.score, s) : s, ad: isAd, exp, sure: sure || !!(prev && prev.sure) });
   };
   const scanText = (txt, score, base) => {
     if (!txt) return;
@@ -212,7 +217,7 @@
     // rel 토큰·as 값도 대문자로 적는 사이트가 있어 이미지 preload와 같은 기준으로 가리지 않는다
     root.querySelectorAll('link[rel~="preload" i][href],link[rel~="prefetch" i][href],link[rel~="alternate" i][href]')
       .forEach((el) => addCand(el.href, baseScore + 15,
-        knownOf(el.type) || ((el.as || "").toLowerCase() === "video" ? "FILE" : null), base)); // as="video"면 확장자 없어도 영상
+        knownOf(el.type) || ((el.as || "").toLowerCase() === "video" ? "FILE?" : null), base)); // as="video"면 확장자 없어도 영상
     // 직접 파일 링크(<a href="…mp4">)는 후보가 하나도 없을 때의 전체 HTML 스캔에서만
     // 잡혀, 다른 후보가 있으면 다운로드 링크를 놓쳤다. 확장자·광고 검사는 addCand가 한다
     // <a type="application/x-mpegURL" href="/stream.mp4">처럼 type이 적힌 링크는
@@ -235,7 +240,7 @@
     // 안 그러면 /stream.mp4 경로로 주는 HLS를 FILE로 받아 플레이리스트를 저장하려다 실패한다
     const twKnown = knownOf((root.querySelector('meta[name="twitter:player:stream:content_type" i]') || {}).content);
     root.querySelectorAll('meta[name="twitter:player:stream" i]')
-      .forEach((el) => addCand(el.content, baseScore + 25, twKnown || "FILE", base));
+      .forEach((el) => addCand(el.content, baseScore + 25, twKnown || "FILE?", base));
     // JSON-LD contentUrl은 영상 파일 자체의 주소로 정의돼 있어 확장자가 없어도 믿는다.
     // 스크립트 스캔은 확장자가 있을 때만 잡아 /watch?id=… 형태를 통째로 놓쳤다.
     // embedUrl은 플레이어 페이지 주소라 받지 않는다 (광고 검사는 addCand 기준 유지).
@@ -249,7 +254,7 @@
           if (!v || typeof v !== "object") return;
           // encodingFormat이 배열이면 첫 값만 보지 않는다. ["video/mp4","application/x-mpegURL"]처럼
           // 뭉뚱그린 표기가 앞에 있으면 플레이리스트를 FILE로 받아 텍스트를 저장하려다 실패한다
-          const known = knownOf(Array.isArray(v.encodingFormat) ? v.encodingFormat.join(" ") : v.encodingFormat) || "FILE";
+          const known = knownOf(Array.isArray(v.encodingFormat) ? v.encodingFormat.join(" ") : v.encodingFormat) || "FILE?";
           for (const cu of Array.isArray(v.contentUrl) ? v.contentUrl : [v.contentUrl]) {
             if (typeof cu === "string") addCand(cu, baseScore + 22, known, base);
             else if (cu && typeof cu["@id"] === "string") addCand(cu["@id"], baseScore + 22, known, base);
@@ -264,7 +269,7 @@
     // 같은 정의라 확장자가 없어도 믿는다. JSON-LD만 보면 마이크로데이터로만 적은
     // 페이지는 /watch?id=… 형태를 통째로 놓친다 (embedUrl은 플레이어 페이지라 제외)
     root.querySelectorAll('[itemprop~="contentUrl" i]').forEach((el) =>
-      addCand(el.getAttribute("content") || el.href || el.src || el.getAttribute("href"), baseScore + 22, "FILE", base));
+      addCand(el.getAttribute("content") || el.href || el.src || el.getAttribute("href"), baseScore + 22, "FILE?", base));
     // 스크립트 안의 URL
     root.querySelectorAll("script").forEach((el) => scanText(el.textContent, baseScore + 12, base));
     // 섀도우 DOM: 커스텀 요소(my-player 등)는 div·section 선택자에 안 걸려 통째로
@@ -338,7 +343,8 @@
     if (cancelled) return;
   }
   const allCands = [...cand.values()].sort((a, b) => b.score - a.score);
-  const list = allCands.filter((c) => !c.ad); // 광고·프리뷰 후보 제외 (전부 광고여도 표시하지 않음, 빈 목록은 이미지 추출 흐름으로)
+  const nonAd = allCands.filter((c) => !c.ad); // 광고·프리뷰 후보 제외 (전부 광고여도 표시하지 않음, 빈 목록은 이미지 추출 흐름으로)
+  const list = nonAd.some((c) => c.sure) ? nonAd.filter((c) => c.sure) : nonAd; // 확실한 후보가 있으면 덜 확실한 건 숨긴다
 
   // ================= 제목 찾기 =================
   const titles = new Map();
@@ -559,6 +565,12 @@
       rest.join("?").match(/\.(mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)(?:[&#;]|$)/i) || [, "mp4"])[1]).toLowerCase();
   };
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
+  // 다운로드가 완료되면 바로 기록하고 항목 표시를 "다운로드 받음"으로 바꾼다
+  const markDone = (u, doneEl) => {
+    try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-5000))); } catch {}
+    if (doneEl) doneEl.textContent = "다운로드 받음";
+  };
+  const imgDoneEls = new Map(); // 이미지 주소 -> 받음 표시 요소
   const selected = new Set(list.length === 1 ? [0] : []); // 다중 선택일 땐 미리 선택하지 않음
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
   const thumbCss = "width:112px;height:58px;border-radius:8px;flex:none;box-sizing:border-box";
@@ -716,8 +728,8 @@
     meta.append(
       el("b", wrap + ";font-size:13px;font-weight:600", fileName),
       (() => { const r = el("small", wrap + `;font-size:11px;color:${C.sub}`, `해상도 ${resHint || "확인 중"}`); meta._res = r; return r; })(),
-      el("small", wrap + `;font-size:11px;color:${C.sub}`,
-        doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음")
+      (() => { const d = el("small", wrap + `;font-size:11px;color:${C.sub}`,
+        doneHist.has(histKey(c.u)) ? "다운로드 받음" : "다운로드 안 받음"); b._doneEl = d; return d; })()
     );
     if (thumbSrc) {
       const thumb = el("img",
@@ -782,17 +794,18 @@
     listEl.append(b);
     return b;
   });
-  (async () => { // 확인은 한 번에 6개씩: 전부 동시에 보내면 느린 서버에서 목록 표시가 늦어지고 멀쩡한 후보가 걸러진다
+  const probePromise = (async () => { // 확인은 한 번에 6개씩: 전부 동시에 보내면 느린 서버에서 목록 표시가 늦어지고 멀쩡한 후보가 걸러진다
     const oks = new Array(list.length).fill(true);
     let nextProbe = 0;
     await Promise.all(Array.from({ length: Math.min(6, list.length) }, async () => {
       while (nextProbe < list.length) {
         const i = nextProbe++;
-        if (list.length > 1) oks[i] = await probeCand(list[i]);
+        if (list.length > 1 || !list[i].sure) oks[i] = await probeCand(list[i]); // 단일이라도 덜 확실하면 확인 후에만 자동 시작
       }
     }));
     return oks;
-  })().then((oks) => { // 가능한 후보만 표시 (단일은 바로 시작)
+  })();
+  probePromise.then((oks) => { // 가능한 후보만 표시 (확실한 단일은 바로 시작)
     oks.forEach((ok, i) => { probeOk[i] = ok; });
     const order = rows.map((r, i) => i).sort((a, b) => (oks[b] ? 1 : 0) - (oks[a] ? 1 : 0));
     order.forEach((i) => listEl.append(rows[i]));
@@ -860,6 +873,11 @@
   pauseBtn.setAttribute("aria-pressed", "false"); // 토글 상태는 라벨만이 아니라 상태로도 전달
   const subRow = el("div", "display:none;gap:8px;margin-top:8px;box-sizing:border-box");
   subRow.append(pauseBtn, cancelBtn);
+  // 보조 오디오·자막만 실패했을 때만 띄우는 다시 받기 버튼 (평소엔 숨김)
+  const retryBtn = el("button",
+    `margin-top:8px;min-height:40px;width:100%;border-radius:16px;border:0;cursor:pointer;background:${C.accentBg};color:${C.accent};font:inherit;font-weight:600;box-sizing:border-box`,
+    "실패한 오디오/자막 다시 받기");
+  retryBtn.hidden = true;
   // 이미지 추출: 페이지 이미지·포스터·현재 화면을 골라 저장
   const imgBtn = el("button",
     `margin-top:8px;min-height:34px;width:100%;border-radius:12px;border:0;cursor:pointer;font:inherit;font-weight:600;background:${C.row};color:${C.text};box-sizing:border-box`,
@@ -917,8 +935,8 @@
         else if ((b[0] === 0xff && b[1] === 0x0a) || tag(4, 4) === "JXL ") ext = "jxl";
       }
       saveBlob([buf], "." + ext, `_${++imgCount}`);
-      // 다시 받은 이미지도 영상과 같이 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
-      try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500))); } catch {}
+      // 다시 받은 이미지도 영상과 같이 최신으로 옮겨 5000개 제한에서 먼저 지워지지 않게
+      markDone(u, imgDoneEls.get(u));
       return 1;
       } finally { ts.done(); }
     } catch { // CORS로 막히면 새 탭에서 직접 저장, 팝업 차단이면 실패로 보고
@@ -1008,44 +1026,7 @@
       addUrl(srcsetBest(im.srcset));
       lazy.forEach(addUrl);
     });
-    doc.querySelectorAll("picture source, video source").forEach((so) => addUrl(srcsetBest(so.srcset)));
-    // picture의 지연 로딩 주소는 source의 data-*에만 있는 경우가 있다 (video source의 data-src는 영상이라 제외)
-    doc.querySelectorAll("picture source").forEach((so) => {
-      addUrl(srcsetBest(so.getAttribute("data-srcset")));
-      addUrl(so.getAttribute("data-src"));
-    });
-    doc.querySelectorAll("a[href]").forEach((a) => {
-      // 저장·표시 확장자(bmp·tiff·heic·heif·jp2·jpx·j2k 포함)와 수집 기준을 맞춤. svg 링크는 아이콘 노이즈라 기존대로 수집하지 않음
-      if (/\.(jpe?g|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k)(?:[?#&;]|$)/i.test(a.href)) addUrl(a.href); // ?file=pic.jpg&token= 형태도 이미지 링크로
-    });
-    doc.querySelectorAll("html,body,div,section,article,figure,span,header,footer,main,nav,aside,li,a,button").forEach((e) => { // CSS 배경 이미지 (html·body 페이지 배경, header·main 등 시맨틱 요소의 히어로 배경, 링크·버튼 썸네일 배경 포함)
-      // 히어로 배경은 요소 자체가 아니라 ::before/::after에 얹는 경우가 많아
-      // 요소 배경만 보면 그 이미지를 통째로 놓쳤다. 모든 요소의 의사 요소까지
-      // 보면 느려지므로 받을 만한 크기(200x100 이상, img 기준과 동일)일 때만 본다
-      const pseudos = e.offsetWidth >= 200 && e.offsetHeight >= 100 ? [null, "::before", "::after"] : [null];
-      for (const pseudo of pseudos) {
-        const bg = getComputedStyle(e, pseudo).backgroundImage;
-        // 배경이 여러 겹(url(...), url(...))이면 첫 겹만 수집됐다. 전부 수집한다
-        // (data:·광고·로고 제외는 addUrl이 그대로 적용)
-        // 따옴표 안 주소는 괄호가 든 파일명(photo(1).jpg)도 통째로 읽는다. 한 정규식으로
-        // )에서 끊으면 주소가 잘려 깨진 이미지로 버려진다 (따옴표 없는 주소는 )를 못 품음)
-        if (bg) for (const m of bg.matchAll(/url\(["']([^"']+)["']\)|url\(([^)]+)\)/g)) addUrl(m[1] || m[2]);
-      }
-    });
-    // 썸네일 후보(thumbSrcs)와 같은 기준으로 og:image 변형·twitter:image도 수집한다.
-    // og:image만 보면 secure_url·twitter에만 적힌 대표 이미지를 추출에서 놓친다
-    doc.querySelectorAll('meta[property="og:image" i],meta[property="og:image:url" i],meta[property="og:image:secure_url" i],meta[name="twitter:image" i],meta[name="twitter:image:src" i]')
-      .forEach((m) => addUrl(m.content));
-    // 포스터는 첫 영상 것만 보면 여러 영상이 있는 페이지에서 나머지 영상의
-    // 포스터를 놓친다. 포스터가 적힌 모든 영상에서 수집한다 (광고·로고 제외는 addUrl 기준 유지)
-    doc.querySelectorAll("video[poster]").forEach((v) => addUrl(v.poster));
-    // SVG 안 <image href>와 미리 불러오기 링크에만 적힌 이미지는 img 태그가 없어
-    // 추출에서 빠졌다 (광고·로고·아이콘 제외는 addUrl 기준 유지)
-    doc.querySelectorAll("image").forEach((im) => addUrl(im.getAttribute("href") || im.getAttribute("xlink:href")));
-    doc.querySelectorAll('link[rel~="preload" i][as="image" i][href]').forEach((l) => addUrl(l.href));
-    // 이미지 버튼(<input type="image" src>)에만 적힌 이미지도 img 태그가 없어
-    // 추출에서 빠졌다 (광고·로고·아이콘 제외는 addUrl 기준 유지)
-    doc.querySelectorAll('input[type="image" i][src]').forEach((im) => addUrl(im.src));
+    // 진짜 img 태그 이미지만 수집한다 (사용자 결정: picture·이미지 링크·og:image·포스터·배경 등 제외)
     const imgUrls = [...urls]; // 전부 표시
     const imgRows = [];
     const imgAllBtn = el("button", `flex:1;min-height:28px;padding:0 10px;border-radius:14px;border:0;cursor:pointer;font:inherit;font-size:13px;font-weight:600;background:${C.accentBg};color:${C.accent};box-sizing:border-box`, "이미지 전체 선택");
@@ -1124,7 +1105,7 @@
         el("b", wrap + ";font-size:13px;font-weight:600",
           title + "_" + (i + 1) + "." + iExt),
         resEl,
-        el("small", wrap + `;font-size:11px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음")
+        (() => { const d = el("small", wrap + `;font-size:11px;color:${C.sub}`, doneHist.has(histKey(u)) ? "다운로드 받음" : "다운로드 안 받음"); imgDoneEls.set(u, d); return d; })()
       );
       thumb.addEventListener("load", () => {
         if (thumb.naturalWidth) resEl.textContent = `해상도 ${thumb.naturalWidth}×${thumb.naturalHeight}`;
@@ -1165,7 +1146,7 @@
   };
   const primaryRow = el("div", "display:flex;gap:8px;box-sizing:border-box");
   primaryRow.append(primaryBtn, addImgBtn);
-  actions.append(primaryRow, subRow);
+  actions.append(primaryRow, subRow, retryBtn);
   card.append(imgBtn, actions);
 
   if (!list.length) {
@@ -1385,6 +1366,51 @@
     }
   };
   let controller = null;
+  let failedAux = []; // 실패한 보조 트랙 작업 (다시 받기 버튼용, 실패했을 때만 버튼 표시)
+  retryBtn.onclick = async () => {
+    if (panel._r || !failedAux.length) return;
+    const jobs = failedAux; failedAux = [];
+    retryBtn.hidden = true;
+    panel._r = true;
+    controller = new AbortController();
+    primaryBtn.disabled = true;
+    primaryBtn.textContent = "받는 중…";
+    cancelBtn.hidden = false;
+    pauseBtn.hidden = false;
+    subRow.style.display = "flex";
+    closeBtn.style.display = "none";
+    panel._paused = false;
+    pauseBtn.textContent = "일시정지";
+    pauseBtn.setAttribute("aria-pressed", "false");
+    setStatus("실패한 오디오/자막 받는 중…", 0, true);
+    let failed = 0;
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      const jobCtrl = new AbortController();
+      const stopJob = () => jobCtrl.abort();
+      if (controller.signal.aborted) jobCtrl.abort();
+      else controller.signal.addEventListener("abort", stopJob, { once: true });
+      try { await downloadHls(job.segs, jobCtrl, job.suffix, job.cacheKey); }
+      catch {
+        if (controller.signal.aborted) { failedAux.push(job, ...jobs.slice(i + 1)); break; }
+        failed++; failedAux.push(job);
+      } finally { controller.signal.removeEventListener("abort", stopJob); }
+    }
+    const cancelled = controller.signal.aborted;
+    panel._r = false;
+    controller = null;
+    cancelBtn.hidden = true;
+    pauseBtn.hidden = true;
+    subRow.style.display = "none";
+    closeBtn.style.display = "";
+    primaryBtn.disabled = !selected.size && !selectedImgs.size;
+    primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
+    primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개)` :
+      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
+    if (failedAux.length) retryBtn.hidden = false; // 또 실패하면 버튼을 다시 띄운다
+    setStatus(cancelled ? "취소했어요" : failed ? "완료 · 오디오/자막 일부 실패" : "완료", failed || cancelled ? null : 1, true);
+    if (!failed && !cancelled) collapse();
+  };
   closeBtn.onclick = () => {
     if (controller) controller.abort();
     panel.remove();
@@ -1608,7 +1634,8 @@
   };
   // 브라우저 언어는 1순위만 보면, 1순위 트랙이 없을 때 2순위 언어가 있는데도
   // 엉뚱한 언어(첫 트랙)를 받았다. 선호 목록 순서대로 순위를 매겨 고른다
-  const prefPairs = []; // [정규화된 언어, 문자·지역 하위 표기] — 같은 언어라도 변형이 다를 수 있다
+  const prefPairs = [["ko", []]]; // 한국어 트랙을 먼저 고른다 (사용자 결정), 그 뒤는 브라우저 언어 순서
+  // [정규화된 언어, 문자·지역 하위 표기] — 같은 언어라도 변형이 다를 수 있다
   for (const raw of (navigator.languages && navigator.languages.length
     ? navigator.languages : [navigator.language || doc.documentElement.lang || ""])) {
     const n = normLang(raw);
@@ -1692,6 +1719,9 @@
         const all = media.filter((m) => m.type === type);
         let pool = group ? all.filter((m) => m.group === group) : all;
         if (group && !pool.length) pool = all.filter((m) => !m.group);
+        // 부분 자막(SDH·강제·화면해설 등)과 부분 오디오(화면해설·코멘터리 등)는
+        // 일반 트랙이 없어도 받지 않는다 (사용자 결정)
+        if (type === "SUBTITLES" || type === "AUDIO") pool = pool.filter((m) => !m.partial);
         // 전체 트랙 안에서 DEFAULT=YES, 브라우저 언어, 첫 번째 순. 부분 트랙(FORCED·화면해설)만 있으면 그걸 쓴다
         const full = pool.filter((m) => !m.partial);
         // DEFAULT·언어 순서 안에서만 채널 수로 가른다 (자막은 ch가 0이라 먼저 나온 쪽 유지)
@@ -2169,8 +2199,8 @@
       if (periodVideo) video = video ? video.concat(periodVideo) : periodVideo;
       // 같은 언어 오디오 세트가 화질별로 나뉘면 대역폭 큰 쪽을 받는다 (언어 일치가 먼저).
       // 화면해설·코멘터리만 있을 때만 그걸 쓰고, 본편 오디오가 있으면 그 안에서 고른다
-      const fullAudio = periodAudioCands.filter((c) => !c.partial);
-      const audioPool = fullAudio.length ? fullAudio : periodAudioCands;
+      // 부분 오디오(화면해설·코멘터리 등)는 본편 오디오가 없어도 받지 않는다 (HLS와 같은 기준)
+      const audioPool = periodAudioCands.filter((c) => !c.partial);
       const langPool = audioPool.filter((c) => langMatch(c.lang));
       const periodAudio = (langPool.length ? langPool : audioPool)
         .sort((a, b) => (langRank(a.lang) - langRank(b.lang)) || (langSubRank(a.lang) - langSubRank(b.lang)) || ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || (b.segs.bw - a.segs.bw) || ((b.segs.ch || 0) - (a.segs.ch || 0)) || ((b.segs.sr || 0) - (a.segs.sr || 0)))[0];
@@ -2178,8 +2208,8 @@
       // 이 Period 오디오만 DRM이라 빠졌으면 다른 Period 오디오가 있어도 조용히 빼지 않는다.
       // 같은 Period에 받을 수 있는 오디오가 뒤이어 있으면 빠진 게 아니므로 세지 않는다
       if (periodDrmAudio && !periodAudio) auxFailed++;
-      const fullSubs = periodSubCands.filter((c) => !c.partial);
-      const subPool = fullSubs.length ? fullSubs : periodSubCands;
+      // 부분 자막은 일반 자막이 없어도 받지 않는다 (HLS와 같은 기준)
+      const subPool = periodSubCands.filter((c) => !c.partial);
       const subLangPool = subPool.filter((c) => langMatch(c.lang));
       const periodSub = (subLangPool.length ? subLangPool : subPool)
         .sort((a, b) => (langRank(a.lang) - langRank(b.lang)) || (langSubRank(a.lang) - langSubRank(b.lang)) || ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || (b.segs.bw - a.segs.bw))[0];
@@ -2463,6 +2493,7 @@
     [...selected].sort((a, b) => a - b).forEach((i) => { vidQueued.add(i); vidQueue.push(i); });
     addImgBtn.hidden = !(imgShown || list.length > 1); if (!addImgBtn.hidden) syncAddImgBtn();
     panel._r = true;
+    failedAux = []; retryBtn.hidden = true;
     if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
     primaryBtn.disabled = true;
     primaryBtn.style.opacity = "1"; // disabled 기본 흐림으로 "받는 중…"이 옅어지지 않게
@@ -2567,11 +2598,12 @@
         if (controller.signal.aborted) auxCtrl.abort();
         else controller.signal.addEventListener("abort", stopAux, { once: true });
         try { await downloadHls(segs, auxCtrl, suffix, cacheKey); }
-        catch (err) { if (controller.signal.aborted) throw err; auxFailed++; }
+        catch (err) { if (controller.signal.aborted) throw err; auxFailed++; failedAux.push({ segs, suffix, cacheKey }); }
         finally { controller.signal.removeEventListener("abort", stopAux); }
       };
       for (let n = 0; vidQueue.length; n++) { // 1개씩 순서대로, 다운로드 중 +로 추가하면 뒤에 이어 받음
-        const item = list[vidQueue.shift()];
+        const itemIdx = vidQueue.shift();
+        const item = list[itemIdx];
         items.push(item);
         vidLabel = vidQueued.size > 1 ? `영상 ${n + 1}/${vidQueued.size}` : "";
         etaSmooth = 0; // 새 영상마다 보정 초기화
@@ -2600,6 +2632,7 @@
             await downloadFile(item, itemCtrl, tag);
           }
           results.push({ status: "fulfilled" });
+          markDone(item.u, rows[itemIdx] && rows[itemIdx]._doneEl); // 완료 즉시 "다운로드 받음" 표시
         } catch (err) {
           results.push({ status: "rejected", reason: err });
           if (err && err.message === "stop" && controller.signal.aborted) break; // 사용자 취소일 때만 전체 중단
@@ -2622,12 +2655,12 @@
       });
       if (items.length && failedIdx.length === items.length) throw results[failedIdx[0]].reason;
       try {
-        // 다시 받은 항목은 최신으로 옮겨 500개 제한에서 먼저 지워지지 않게
+        // 다시 받은 항목은 최신으로 옮겨 5000개 제한에서 먼저 지워지지 않게
         items.forEach((item, n) => { // 부분 실패 시 실패한 항목까지 "받음"으로 기록하지 않음
           if (!results[n] || results[n].status !== "fulfilled") return;
           const k = histKey(item.u); doneHist.delete(k); doneHist.add(k);
         });
-        localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-500)));
+        localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-5000)));
       } catch {}
       // 이미지 저장 중 취소하면 남은 이미지가 안 저장됐는데도 "완료"로 덮였다.
       // 받음 기록을 남긴 뒤 취소로 던져, 저장된 게 있을 때만 완료로 표시하는 기존 규칙을 따른다
@@ -2674,6 +2707,7 @@
       panel._cleanup?.();
       if (wasPlaying && videoEl) videoEl.play().catch(() => {});
       addImgBtn.hidden = true;
+      if (failedAux.length) retryBtn.hidden = false; // 실패했을 때만 다시 받기 버튼을 띄운다
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
       controller = null;
@@ -2694,6 +2728,7 @@
     }
   };
   if (list.length === 1 && !doneHist.has(histKey(list[0].u))) {
-    primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
+    if (list[0].sure) primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
+    else probePromise.then((oks) => { if (oks[0] && panel.isConnected) primaryBtn.click(); });
   }
 })();
