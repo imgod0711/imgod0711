@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.3.92-dev";
+  const VER = "2.3.93-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -565,9 +565,18 @@
       rest.join("?").match(/\.(mp4|webm|mov|m4v|mkv|avi|ogv|flv|wmv|asf|f4v|mpeg|mpg|3gp|3g2|m2ts|mts|vob|divx|rmvb|m2v)(?:[&#;]|$)/i) || [, "mp4"])[1]).toLowerCase();
   };
   const doneHist = (() => { try { const v = JSON.parse(localStorage.getItem("_dl_done") || "[]"); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } })();
+  // 받은 기록은 최대 20000개. 저장 공간이 모자라면 절반씩 줄여 다시 저장한다
+  // (그냥 실패하면 기록 전체가 저장되지 않아 전부 "안 받음"으로 돌아간다)
+  const saveHist = () => {
+    let arr = [...doneHist].slice(-20000);
+    for (;;) {
+      try { localStorage.setItem("_dl_done", JSON.stringify(arr)); return; }
+      catch { if (arr.length <= 100) return; arr = arr.slice(-Math.floor(arr.length / 2)); }
+    }
+  };
   // 다운로드가 완료되면 바로 기록하고 항목 표시를 "다운로드 받음"으로 바꾼다
   const markDone = (u, doneEl) => {
-    try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-5000))); } catch {}
+    try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); saveHist(); } catch {}
     if (doneEl) doneEl.textContent = "다운로드 받음";
   };
   const imgDoneEls = new Map(); // 이미지 주소 -> 받음 표시 요소
@@ -2694,7 +2703,7 @@
           if (!results[n] || results[n].status !== "fulfilled") return;
           const k = histKey(item.u); doneHist.delete(k); doneHist.add(k);
         });
-        localStorage.setItem("_dl_done", JSON.stringify([...doneHist].slice(-5000)));
+        saveHist();
       } catch {}
       // 이미지 저장 중 취소하면 남은 이미지가 안 저장됐는데도 "완료"로 덮였다.
       // 받음 기록을 남긴 뒤 취소로 던져, 저장된 게 있을 때만 완료로 표시하는 기존 규칙을 따른다
