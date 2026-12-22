@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.7-dev";
+  const VER = "2.5.8-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -725,6 +725,7 @@
     const speed = now > tOld ? Math.max(0, (got - bOld) / 1048576 / ((now - tOld) / 1000)) : 0;
     const eta = est > got && speed > 0 ? " · " + fmtEta(Math.ceil((est - got) / 1048576 / speed)) : "";
     if (!got && !est) { setStatus(job.label || "준비 중…", 0, false, force); return; } // 크기 확인 전엔 개수 문구만
+    if (/재시도 중/.test(lastStatusTxt)) { setStatus(lastStatusTxt, jobFrac(), false, force); return; } // 이미지 병렬 진행이 재시도 안내를 덮지 않게
     const size = est ? `${fmtSize(got)} / ${approx || unknown ? "약 " : ""}${fmtSize(est)}` : fmtSize(got);
     const txt = (job.label ? job.label + " · " : "") + size + " · " + fmtSpeed(speed) + eta;
     setStatus(txt, jobFrac(), false, force);
@@ -806,7 +807,6 @@
       selRow.style.color = all ? "#fff" : C.accent;
       syncImgAllBtn();
     }
-    if (!addImgBtn.hidden) syncAddImgBtn();
     if (!panel._r) { if (list.length) syncPrimaryBtn(); else syncImgOnlyBtn(); } // 다운로드 중 이미지 선택이 버튼 문구를 덮지 않게. 영상 없으면 probe 완료 뒤에도 이미지 문구 유지
   };
   const setImgsSelected = (on) => {
@@ -823,7 +823,7 @@
   };
   const selRow = el("button", pillCss, "전체 선택");
   selRow.onclick = () => {
-    // 다운로드 중에도 전체 선택 가능 (+로 추가). 이미지도 함께 전체 선택/해제한다
+    // 전체 선택은 이미지도 함께 선택/해제한다
     const eligible = list.map((_, i) => i).filter((i) => probeOk[i]); // 숨겨진 확인 실패 후보까지 받으려 하지 않게
     const all = (eligible.length > 0 || imgUrls.length > 0) &&
       eligible.every((i) => selected.has(i)) && imgUrls.every((u) => selectedImgs.has(u));
@@ -1005,7 +1005,7 @@
       const ph = el("span", phCss, "▶\uFE0E");
       b.append(check, ph, meta);
     }
-    b.onclick = () => { // 다운로드 중에도 골라서 +로 추가 가능
+    b.onclick = () => {
       if (selected.has(idx)) selected.delete(idx); else { selected.add(idx); prefetchText(c); }
       refreshSelection();
     };
@@ -1074,27 +1074,9 @@
     primaryBtn.disabled = !selected.size && !selectedImgs.size && list.length <= 1;
     primaryBtn.style.opacity = primaryBtn.disabled ? ".45" : "1";
   };
-  const queuedImgs = new Set(); // 다운로드 중 +로 추가한 이미지 (영상 끝나면 저장)
-  const vidQueue = []; // 다운로드 중 +로 추가한 영상 대기열
+  const queuedImgs = new Set(); // 다운로드에 넣은 이미지 (영상과 병렬로 저장)
+  const vidQueue = []; // 받을 영상 대기열 (순서대로 1개씩)
   const vidQueued = new Set();
-  const addImgBtn = el("button",
-    `flex:none;width:52px;${btnCss};box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.accentBg};color:${C.accent};font-size:15px`, // 보조 버튼 하이라이트·굵기(600) 통일
-    "+");
-  addImgBtn.hidden = true;
-  addImgBtn.setAttribute("aria-label", "선택한 영상·이미지 다운로드에 추가");
-  const syncAddImgBtn = () => {
-    const pending = [...selectedImgs].filter((u) => !queuedImgs.has(u)).length
-      + [...selected].filter((i) => !vidQueued.has(i)).length;
-    addImgBtn.textContent = pending ? `+${pending}` : (queuedImgs.size || vidQueued.size) ? "✓" : "+";
-    addImgBtn.disabled = !pending;
-    addImgBtn.style.opacity = pending ? "1" : ".45"; // 비활성 투명도 통일
-  };
-  addImgBtn.onclick = () => {
-    selectedImgs.forEach((u) => { if (!queuedImgs.has(u)) { queuedImgs.add(u); jobAddSized("i:" + u, u); } });
-    [...selected].sort((a, b) => a - b).forEach((i) => { if (!vidQueued.has(i)) { vidQueued.add(i); vidQueue.push(i);
-      if (list[i].type === "FILE") jobAddSized("v:" + i, list[i].u); else jobAdd("v:" + i); } });
-    syncAddImgBtn();
-  };
   const cancelBtn = el("button",
     `flex:1;${btnCss};box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.dangerBg};color:${C.danger}`,
     "취소");
@@ -1166,7 +1148,7 @@
   let emptyMsg = null; // 동영상 없을 때 안내 (이미지가 있으면 자동 추출 뒤 지운다)
   let imgCount = 0; // 이미지 파일명 중복 방지
   const IMG_EXT = "svg|jpe?g|jfif|apng|png|webp|gif|avif|jxl|bmp|tiff|tif|heic|heif|jp2|jpx|j2k"; // 표시·저장 확장자 같은 목록
-  const saveImg = async (u) => { // 1=저장, 0=새 탭으로 열음(직접 저장 필요), -1=실패(팝업 차단 등)
+  const saveImg = async (u, num) => { // 1=저장, 0=새 탭으로 열음(직접 저장 필요), -1=실패(팝업 차단 등)
     try {
       // 취소·닫기(controller abort)가 이미지 저장에도 먹게 신호를 연결한다.
       // 없으면 취소해도 남은 이미지가 계속 저장되거나 새 탭으로 열린다.
@@ -1218,7 +1200,7 @@
         else if ((b[0] === 0xff && b[1] === 0x0a) || tag(4, 4) === "JXL ") ext = "jxl";
       }
       jobDone("i:" + u, buf.byteLength); // 실제 크기로 보정
-      saveBlob([buf], "." + ext, `_${++imgCount}`);
+      saveBlob([buf], "." + ext, `_${num || ++imgCount}`); // 번호는 대기열에 넣은 순서로 고정 (병렬 완료 순서와 무관)
       // 다시 받은 이미지도 영상과 같이 최신으로 옮겨 20000개 제한에서 먼저 지워지지 않게
       markDone(u, imgDoneEls.get(u));
       return 1;
@@ -1231,7 +1213,65 @@
       return w ? 0 : -1;
     }
   };
-  const saveImgs = async (urls) => { // 1개씩 간격 없이 바로바로
+  // 이미지 병렬 저장: 영상 다운로드와 동시에 최대 3개까지 받는다.
+  // 번호는 넣은 순서대로 매겨 병렬로 끝나도 파일명 순서가 바뀌지 않는다
+  const IMG_PARALLEL = 3;
+  let imgQueue = [], imgActive = 0, imgTotal = 0, imgDoneCnt = 0;
+  let imgRes = { saved: 0, opened: 0, failed: 0 };
+  let imgNums = new Map(), imgWaiters = [];
+  const imgLabelSync = () => {
+    if (job) job.label = imgTotal && imgDoneCnt < imgTotal ? `이미지 ${imgDoneCnt}/${imgTotal} 저장 중…` : "";
+  };
+  const imgNotify = () => {
+    if (!imgQueue.length && !imgActive) {
+      imgLabelSync();
+      const w = imgWaiters; imgWaiters = [];
+      w.forEach((r) => r());
+    }
+  };
+  const resetImgJob = () => {
+    imgQueue = []; imgActive = 0; imgTotal = 0; imgDoneCnt = 0;
+    imgRes = { saved: 0, opened: 0, failed: 0 };
+    imgNums = new Map(); imgCount = 0;
+  };
+  const runImgTask = async () => {
+    imgActive++;
+    try {
+      while (imgQueue.length) {
+        const u = imgQueue.shift();
+        while (panel._paused && !controller.signal.aborted) await sleep(200); // 일시정지는 이미지 사이에서 실제로 멈춤
+        if (controller.signal.aborted) { // 취소 뒤 남은 이미지는 저장하지 않는다
+          jobFail("i:" + u); imgDoneCnt++; imgLabelSync(); continue;
+        }
+        imgLabelSync(); jobReport(true); // 퍼센트는 개수 기준이 아니라 전체 예상 용량 기준
+        const r = await saveImg(u, imgNums.get(u));
+        if (r > 0) imgRes.saved++; else if (r === 0) imgRes.opened++; else imgRes.failed++;
+        imgDoneCnt++; imgLabelSync(); jobReport(true); // 이미지마다 미디어 바 퍼센트 갱신
+      }
+    } finally { imgActive--; imgNotify(); }
+  };
+  const enqueueImgs = (urls) => { // 넣자마자 병렬로 받기 시작한다 (영상 완료를 기다리지 않음)
+    const fresh = urls.filter((u) => !imgNums.has(u));
+    fresh.forEach((u) => {
+      imgNums.set(u, ++imgCount); imgQueue.push(u); imgTotal++;
+      if (!job || !job.items.has("i:" + u)) jobAddSized("i:" + u, u); // 예상 용량 뒤에서 확인
+    });
+    imgLabelSync();
+    while (imgActive < IMG_PARALLEL && imgQueue.length) runImgTask();
+    if (fresh.length) jobReport(true);
+    return fresh.length;
+  };
+  const waitImgs = async () => { // 병렬 이미지 전부 끝날 때까지 기다린다
+    while (imgQueue.length || imgActive) await new Promise((r) => imgWaiters.push(r));
+    return { ...imgRes, cancelled: !!(controller && controller.signal.aborted) };
+  };
+  const removeQueuedImg = (u) => { // 아직 시작 안 한 이미지만 대기열에서 뺀다 (깨진 썸네일)
+    const at = imgQueue.indexOf(u);
+    if (at < 0) return false;
+    imgQueue.splice(at, 1); imgTotal--; jobFail("i:" + u); imgLabelSync(); imgNotify();
+    return true;
+  };
+  const saveImgs = async (urls) => { // 이미지만 저장하는 흐름 (영상 흐름은 enqueueImgs로 병렬 시작)
     // 이미지만 저장할 때는 다운로드용 controller가 없어 닫기(✕)가 저장을 못 멈췄다.
     // 없을 때만 만들어 두고 끝나면 되돌린다 (영상 다운로드 중이면 그 controller를 그대로 씀)
     const own = !controller;
@@ -1248,26 +1288,15 @@
       pauseBtn.hidden = false;
       subRow.style.display = "flex";
       closeBtn.style.display = "none";
-      await startBackground();
     }
-    urls.forEach((u) => { if (!job || !job.items.has("i:" + u)) jobAddSized("i:" + u, u); }); // 예상 용량 뒤에서 확인
-    const res = { saved: 0, opened: 0, failed: 0, cancelled: false };
+    resetImgJob();
+    enqueueImgs(urls); // 백그라운드 구조를 켜는 동안에도 이미지는 받기 시작
+    if (own) await startBackground();
+    let res;
     try {
-      let done = 0;
-      for (const u of urls) {
-        while (panel._paused && !controller.signal.aborted) await sleep(200); // 일시정지는 이미지 사이에서 실제로 멈춤
-        if (controller.signal.aborted) break; // 취소 뒤 남은 이미지는 저장하지 않는다
-        job.label = `이미지 ${done}/${urls.length} 저장 중…`;
-        jobReport(true); // 퍼센트는 개수 기준이 아니라 전체 예상 용량 기준
-        const r = await saveImg(u);
-        if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
-        done++;
-        job.label = `이미지 ${done}/${urls.length} 저장 중…`;
-        jobReport(true); // 이미지마다 미디어 바 퍼센트 갱신
-      }
-      job.label = "";
+      res = await waitImgs();
     } finally {
-      res.cancelled = controller.signal.aborted;
+      if (job) job.label = "";
       if (own) {
         const focusLost = root.activeElement === pauseBtn || root.activeElement === cancelBtn;
         controller = null; panel._r = false; panel._paused = false;
@@ -1282,7 +1311,6 @@
   };
   imgBtn.onclick = () => {
     if (imgShown) return; // 다운로드 중에도 이미지 추출 가능 (저장은 영상 끝나고)
-    if (panel._r) { addImgBtn.hidden = false; syncAddImgBtn(); }
     imgShown = true;
     imgBtn.style.display = "none"; // 추출 후 버튼 숨김
     const urls = new Set();
@@ -1405,8 +1433,7 @@
       if (!imgUrls.length) return; // 전부 깨져 비면 every가 true라 문구만 뒤집힘
       setImgsSelected(!imgUrls.every((u) => selectedImgs.has(u)));
       refreshSelection();
-      if (!addImgBtn.hidden) syncAddImgBtn();
-      // 저장 중(panel._r) 선택을 바꿔도 비활성화한 저장 버튼이 다시 켜져 같은 이미지를 두 번 받지 않게
+        // 저장 중(panel._r) 선택을 바꿔도 비활성화한 저장 버튼이 다시 켜져 같은 이미지를 두 번 받지 않게
       if (!list.length && !panel._r) syncImgOnlyBtn();
     };
     if (list.length + imgUrls.length > 1) {
@@ -1427,9 +1454,9 @@
         b.remove();
         const at = imgUrls.indexOf(u);
         if (at >= 0) imgUrls.splice(at, 1); // 전체 선택이 깨진 이미지를 다시 고르지 않게
-        // +로 이미 대기열에 넣은 뒤 깨진 경우도 빼야 영상 뒤에 깨진 이미지를 저장하려다
+        // 이미 대기열에 넣은 뒤 깨진 경우도 빼야 깨진 이미지를 저장하려다
         // 새 탭으로 열거나 실패로 세지 않는다 (선택 해제 뒤에도 대기열은 남는 구조라 따로 지움)
-        if (queuedImgs.delete(u) && !addImgBtn.hidden) syncAddImgBtn();
+        if (!imgNums.has(u) || removeQueuedImg(u)) queuedImgs.delete(u);
         selectedImgs.delete(u); // 선택된 뒤 깨진 경우 버튼 개수·상태를 실제 선택과 맞춤
         refreshSelection(); // 남은 이미지가 전부 선택 상태가 됐거나 전부 깨진 경우 문구·색 맞춤
         if (!list.length && !panel._r) syncImgOnlyBtn(); // refreshSelection이 덮은 주 버튼 문구를 이미지 기준으로 되돌림
@@ -1477,7 +1504,7 @@
     if (!urls.size && !videoEl) setStatus("이미지를 찾지 못했어요", null, true);
   };
   const primaryRow = el("div", "display:flex;gap:8px;box-sizing:border-box");
-  primaryRow.append(primaryBtn, addImgBtn);
+  primaryRow.append(primaryBtn);
   actions.append(primaryRow, subRow, retryBtn);
   card.append(imgBtn, actions);
 
@@ -2711,15 +2738,15 @@
   }
 
   let savedBytes = 0;
-  // 파일명: 225700_도메인_제목_261222.mp4 (시간_도메인_제목_날짜).
+  // 파일명: 261222225700_도메인_제목.mp4 (날짜시간_도메인_제목, 날짜 뒤에 또 붙이지 않음).
   // 시간은 무조건 다운로드 버튼 누른 순간으로 통일한다 (한 번의 다운로드에서 전부 같은 시간)
-  let runTimeTag = "", runDateTag = "";
+  let runStampTag = "";
   const makeRunTags = (now = new Date()) => ({
-    time: [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""), // 24시간 시분초
-    date: "_" + String(now.getFullYear()).slice(2) +
-      String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0"), // 261222 = 2026년 12월 22일
+    stamp: String(now.getFullYear()).slice(2) +
+      String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0") + // 261222 = 2026년 12월 22일
+      [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""), // 225700 시분초
   });
-  const stampRun = () => { const t = makeRunTags(); runTimeTag = t.time; runDateTag = t.date; };
+  const stampRun = () => { runStampTag = makeRunTags().stamp; };
   const resumeCache = new Map(); // 실패 시 받은 세그먼트를 들고 있다가 같은 후보 재시도 때 이어받기
   const saveBlob = (parts, ext, suffix = "") => {
     const total = parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
@@ -2733,10 +2760,10 @@
       // 다른 파일로 오인할 수 있어 함께 지운다 (이모지 결합용 U+200D는 남긴다)
       (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "").trim() || "video")).slice(0, 120);
     const enc = new TextEncoder();
-    if (!runTimeTag) stampRun();
-    // 시간_도메인_제목_날짜 + 번호/보조 표시(_1·_a·_sub) + 확장자
-    while (enc.encode(runTimeTag + "_" + name + runDateTag + suffix + ext).length > 240) name = name.slice(0, -1);
-    a.download = runTimeTag + "_" + name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + runDateTag + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
+    if (!runStampTag) stampRun();
+    // 날짜시간_도메인_제목 + 번호/보조 표시(_1·_a·_sub) + 확장자
+    while (enc.encode(runStampTag + "_" + name + suffix + ext).length > 240) name = name.slice(0, -1);
+    a.download = runStampTag + "_" + name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
     (doc.body || doc.documentElement).append(a); // body 없는 페이지(프레임셋 등)에서도 저장되게
     a.click();
     a.remove();
@@ -3037,7 +3064,6 @@
     jobStart(); // 영상+이미지 전체를 하나의 작업으로 예상 용량 기준 퍼센트 계산
     vidQueue.forEach((i) => { if (list[i].type === "FILE") jobAddSized("v:" + i, list[i].u); else jobAdd("v:" + i); });
     queuedImgs.forEach((u) => jobAddSized("i:" + u, u));
-    addImgBtn.hidden = !(imgUrls.length || list.length > 1); if (!addImgBtn.hidden) syncAddImgBtn();
     panel._r = true;
     failedAux = []; retryBtn.hidden = true;
     if (selected.size > 1) collapse(); // 다중 다운로드도 축소 패널로
@@ -3052,7 +3078,7 @@
     panel._paused = false;
     pauseBtn.textContent = "일시정지";
     pauseBtn.setAttribute("aria-pressed", "false");
-    // 영상·이미지 선택과 추출은 다운로드 중에도 가능 (+로 추가)
+    // 영상·이미지는 다운로드 시작 때 함께 받는다
     controller = new AbortController();
     savedBytes = 0;
     // 다운로드 중엔 페이지의 모든 영상을 일시정지해 회선을 아낀다 (주소를 떼면 받아둔 버퍼까지 버려져 유지).
@@ -3063,10 +3089,12 @@
     barEl.getAnimations && barEl.getAnimations().forEach((a) => a.cancel()); // 이전 취소 때 멈춘 바 정리
     barEl.style.transform = "";
     setStatus("준비 중…", 0, true);
+    resetImgJob();
+    enqueueImgs([...queuedImgs]); // 이미지도 영상과 동시에 병렬로 받기 시작 (영상 완료를 기다리지 않음)
     await startBackground();
     try {
       const items = [];
-      if (!vidQueue.length && !selectedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
+      if (!vidQueue.length && !queuedImgs.size) throw new Error("no"); // 선택이 비면 완료로 끝내지 않음
       const results = [];
       let auxFailed = 0, livePartial = false;
       // 본편을 이미 저장한 뒤 오디오·자막만 실패하면 항목 전체가 실패로 표시되고
@@ -3085,7 +3113,8 @@
         catch (err) { jobFail(jobKey); if (controller.signal.aborted) throw err; auxFailed++; failedAux.push({ segs, suffix, cacheKey, est: est || 0 }); }
         finally { controller.signal.removeEventListener("abort", stopAux); }
       };
-      for (let n = 0; vidQueue.length; n++) { // 1개씩 순서대로, 다운로드 중 +로 추가하면 뒤에 이어 받음
+      let imgFailed = 0, imgOpened = 0, imgCancelled = false;
+      for (let n = 0; vidQueue.length; n++) { // 영상은 1개씩 순서대로 (이미지는 병렬로 동시 진행)
         const itemIdx = vidQueue.shift();
         const item = list[itemIdx];
         items.push(item);
@@ -3129,12 +3158,10 @@
         }
       }
       vidLabel = "";
-      let imgFailed = 0, imgOpened = 0, imgCancelled = false;
-      if (queuedImgs.size && !controller.signal.aborted) { // 영상 끝나면 추가한 이미지 이어서 저장 (진행률은 saveImgs가 표시)
-        const r = await saveImgs([...queuedImgs]);
-        imgFailed = r.failed; imgOpened = r.opened;
-        imgCancelled = controller.signal.aborted;
-      }
+      const imgRes2 = await waitImgs(); // 영상과 병렬로 받은 이미지 전부 끝날 때까지
+      imgFailed = imgRes2.failed; imgOpened = imgRes2.opened;
+      imgCancelled = controller.signal.aborted; // 취소하면 남은 이미지는 저장 안 함 (병렬 큐가 중단)
+      if (job) job.label = "";
       const failedIdx = results.map((r, n) => r.status === "rejected" ? n : -1).filter((n) => n >= 0);
       items.forEach((item, n) => { // 다운로드 불가능한 파일은 표시하지 않음
         const row = rows[list.indexOf(item)];
@@ -3197,7 +3224,6 @@
       pageVids.forEach(({ v, preload, playing }) => {
         try { v.preload = preload; if (playing) v.play().catch(() => {}); } catch {}
       });
-      addImgBtn.hidden = true;
       if (failedAux.length) retryBtn.hidden = false; // 실패했을 때만 다시 받기 버튼을 띄운다
       panel._r = false;
       if (barAnim) { barAnim.pause(); barAnim = null; } // 취소·실패 시 진행 바를 진행 중이던 위치에 그대로 멈춤
