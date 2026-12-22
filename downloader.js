@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.0";
+  const VER = "2.4.1-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -618,7 +618,7 @@
     }
   };
   // 받음 표시는 아이콘으로만, 안 받은 항목은 아무것도 표시하지 않는다
-  const doneIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#30d158" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="rgba(48,209,88,.16)" stroke="none"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>`;
+  const doneIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="filter:drop-shadow(0 1px 3px rgba(0,0,0,.45))"><circle cx="12" cy="12" r="10" fill="#30d158" stroke="rgba(255,255,255,.85)" stroke-width="1.4"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>`;
   // 다운로드가 완료되면 바로 기록하고 항목에 받음 아이콘을 띄운다
   const markDone = (u, doneEl) => {
     try { const k = histKey(u); doneHist.delete(k); doneHist.add(k); saveHist(); } catch {}
