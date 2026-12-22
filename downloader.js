@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.5.6-dev";
+  const VER = "2.5.7-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -38,14 +38,19 @@
   });
   // text()·arrayBuffer()로 한 번에 읽으면 멈춤을 감지할 수 없다. 조각마다 idle을
   // 다시 재며 읽어야 느리게라도 오는 본문은 전체 시간 제한 없이 끝까지 받는다
-  const readAll = async (res) => {
-    if (!res.body?.getReader) return withIdle(res.arrayBuffer(), () => res.body?.cancel());
+  const readAll = async (res, onBytes) => {
+    if (!res.body?.getReader) {
+      const buf = await withIdle(res.arrayBuffer(), () => res.body?.cancel());
+      if (onBytes) onBytes(buf.byteLength);
+      return buf;
+    }
     const reader = res.body.getReader(), chunks = [];
     let total = 0;
     for (;;) {
       const { done, value } = await withIdle(reader.read(), () => reader.cancel());
       if (done) break;
       chunks.push(value); total += value.byteLength;
+      if (onBytes) onBytes(value.byteLength);
     }
     const buf = new Uint8Array(total);
     let off = 0;
@@ -659,6 +664,109 @@
   const imgRows = [];
   let syncImgAllBtn = () => {}, syncImgOnlyBtn = () => {};
   const probeOk = list.map(() => true); // 확인 전엔 전부 가능으로 보고, 확인 실패한 후보는 전체 선택에서 뺀다
+
+  // 전체 진행률: 선택된 영상+이미지(+보조 트랙)를 하나의 작업으로 보고
+  // 받은 바이트 합 / 예상 총 바이트로 퍼센트를 계산한다 (개수 기준 아님).
+  // 예상 용량은 직접 파일·이미지 Content-Length, HLS/DASH는 대역폭×길이 또는
+  // 조각 평균으로 추정하고, 끝나면 실제 크기로 보정한다. 추정이 바뀌어도
+  // 퍼센트가 뒤로 가지 않게 표시값은 단조 증가만 하고, 전부 끝나기 전엔 99%까지만 간다
+  let job = null;
+  const jobStart = () => { job = { items: new Map(), max: 0, samples: [], shown: 0, label: "" }; etaSmooth = 0; };
+  const jobEntry = (key) => {
+    if (!job) jobStart();
+    if (!job.items.has(key)) job.items.set(key, { est: 0, got: 0, done: false, exact: false });
+    return job.items.get(key);
+  };
+  const jobAdd = (key, est = 0, exact = false) => {
+    const e = jobEntry(key);
+    if (est > 0 && !e.done) { e.est = Math.max(est, e.got); if (exact) e.exact = true; }
+    return e;
+  };
+  const jobEst = (key, est, exact = false) => { // 추정 갱신 (줄어들 수도 있음: 조각 평균이 안정되면 분모도 안정)
+    if (!est || !Number.isFinite(est)) return;
+    const e = jobEntry(key);
+    if (e.done) return;
+    e.est = Math.max(est, e.got);
+    if (exact) e.exact = true;
+  };
+  const jobSetGot = (key, bytes) => { const e = jobEntry(key); e.got = Math.max(0, bytes); if (e.est && e.got > e.est) e.est = e.got; };
+  const jobAddGot = (key, delta) => { const e = jobEntry(key); jobSetGot(key, e.got + delta); };
+  const jobDone = (key, actual) => {
+    const e = jobEntry(key);
+    if (actual != null && Number.isFinite(actual)) e.got = Math.max(0, actual);
+    e.est = e.got; e.done = true; e.exact = true; // 실제 크기로 보정
+  };
+  const jobFail = (key) => { if (job) job.items.delete(key); }; // 실패한 항목은 분모에서 빼고 나머지로 계속 계산
+  const jobTotals = () => {
+    let got = 0, est = 0, unknown = 0, allDone = !!job && job.items.size > 0, approx = false;
+    if (job) for (const e of job.items.values()) {
+      got += e.got; est += Math.max(e.est, e.got);
+      if (!e.done) { allDone = false; if (!e.est) unknown++; else if (!e.exact) approx = true; }
+    }
+    return { got, est, unknown, allDone, approx };
+  };
+  const jobFrac = () => {
+    const { got, est, allDone } = jobTotals();
+    if (!est) return null;
+    const raw = Math.min(allDone ? 1 : .99, got / est); // 전부 끝나기 전엔 100%로 보이지 않게
+    job.max = Math.max(job.max, raw); // 추정 보정으로 퍼센트가 뒤로 튀지 않게
+    return job.max;
+  };
+  const jobReport = (force = false) => {
+    if (!job || panel._paused) return; // 일시정지 문구 고정 (재개하면 다음 진행에서 갱신)
+    const now = performance.now();
+    if (!force && now - job.shown < 150) return;
+    job.shown = now;
+    const { got, est, unknown, approx } = jobTotals();
+    if (job.samples.length && now - job.samples[job.samples.length - 1][0] > 3000) job.samples.length = 0;
+    job.samples.push([now, got]);
+    while (job.samples.length > 2 && now - job.samples[0][0] > 3000) job.samples.shift();
+    const [tOld, bOld] = job.samples[0];
+    const speed = now > tOld ? Math.max(0, (got - bOld) / 1048576 / ((now - tOld) / 1000)) : 0;
+    const eta = est > got && speed > 0 ? " · " + fmtEta(Math.ceil((est - got) / 1048576 / speed)) : "";
+    if (!got && !est) { setStatus(job.label || "준비 중…", 0, false, force); return; } // 크기 확인 전엔 개수 문구만
+    const size = est ? `${fmtSize(got)} / ${approx || unknown ? "약 " : ""}${fmtSize(est)}` : fmtSize(got);
+    const txt = (job.label ? job.label + " · " : "") + size + " · " + fmtSpeed(speed) + eta;
+    setStatus(txt, jobFrac(), false, force);
+  };
+  // 직접 파일·이미지 예상 용량: HEAD Content-Length, 안 되면 Range 0-0의 전체 길이.
+  // 크기 확인이 다운로드 시작을 늦추거나 실패로 만들면 안 돼 기다리지 않고 뒤에서 채운다
+  const sizeCache = new Map();
+  let sizeActive = 0; const sizeWait = [];
+  const probeSize = (u) => {
+    if (sizeCache.has(u)) return sizeCache.get(u);
+    const p = (async () => {
+      try { // 이미 받은 이미지면 브라우저 기록에서 바로 (추가 요청 없음)
+        const en = performance.getEntriesByName?.(u).at(-1);
+        if (en && en.encodedBodySize > 0) return en.encodedBodySize;
+      } catch {}
+      if (/^data:/i.test(u)) return Math.floor(u.length * 3 / 4);
+      if (!/^https?:/i.test(u)) return 0;
+      if (sizeActive >= 6) await new Promise((r) => sizeWait.push(r)); // 한 번에 6개까지만
+      sizeActive++;
+      try {
+        for (const opts of [{ method: "HEAD" }, { headers: { Range: "bytes=0-0" } }]) {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 4000);
+          try {
+            const r = await fetch(u, { ...opts, signal: ctrl.signal });
+            const cr = (r.headers.get("content-range") || "").match(/\/(\d+)\s*$/);
+            const cl = +(r.headers.get("content-length") || 0);
+            try { r.body?.cancel(); } catch {}
+            if (cr && +cr[1] > 0) return +cr[1];
+            if (r.ok && cl > 0 && !(opts.headers && r.status === 206)) return cl; // Range 206의 길이는 1바이트뿐
+          } catch {} finally { clearTimeout(timer); }
+        }
+        return 0;
+      } finally { sizeActive--; sizeWait.shift()?.(); }
+    })();
+    sizeCache.set(u, p);
+    return p;
+  };
+  const jobAddSized = (key, u) => { // 크기 확인을 뒤에서 채워 넣는다 (실패하면 추정/보정으로 진행)
+    jobAdd(key);
+    probeSize(u).then((n) => { if (n > 0 && job && job.items.has(key)) { jobEst(key, n, true); jobReport(); } }).catch(() => {});
+  };
   const thumbCss = "width:112px;height:50px;border-radius:8px;flex:none;box-sizing:border-box";
   const phCss = thumbCss + `;display:flex;align-items:center;justify-content:center;background:rgba(120,120,128,.25);color:${C.sub};font-size:16px`; // ▶ 자리표시 규격 통일
   const rowCssOf = (on) =>
@@ -736,6 +844,8 @@
     try {
       const r = await fetch(c.u, { method: "HEAD", signal: ctrl.signal });
       if (r.ok) {
+        const headCl = +(r.headers.get("content-length") || 0);
+        if (c.type === "FILE" && headCl > 0) sizeCache.set(c.u, Promise.resolve(headCl)); // 예상 용량 재확인 방지
         const ct = (r.headers.get("content-type") || "").toLowerCase();
         // 길이가 0이라고 답하면 형식만 보고 통과시키지 않고 본문 확인으로 넘긴다.
         // 빈 파일 후보가 표시돼 눌러야 빈 파일 실패를 아는 경우와, HEAD만 0으로
@@ -980,8 +1090,9 @@
     addImgBtn.style.opacity = pending ? "1" : ".45"; // 비활성 투명도 통일
   };
   addImgBtn.onclick = () => {
-    selectedImgs.forEach((u) => queuedImgs.add(u));
-    [...selected].sort((a, b) => a - b).forEach((i) => { if (!vidQueued.has(i)) { vidQueued.add(i); vidQueue.push(i); } });
+    selectedImgs.forEach((u) => { if (!queuedImgs.has(u)) { queuedImgs.add(u); jobAddSized("i:" + u, u); } });
+    [...selected].sort((a, b) => a - b).forEach((i) => { if (!vidQueued.has(i)) { vidQueued.add(i); vidQueue.push(i);
+      if (list[i].type === "FILE") jobAddSized("v:" + i, list[i].u); else jobAdd("v:" + i); } });
     syncAddImgBtn();
   };
   const cancelBtn = el("button",
@@ -1066,7 +1177,9 @@
       const r = await fetch(u, { signal: ts.signal });
       ts.headers(); // 헤더가 왔으면 본문은 걸리는 만큼, 취소 연결은 finally까지 유지
       if (!r.ok) throw 0;
-      const buf = await readAll(r); // 본문이 중간에 멈추면 순차 저장이 영원히 막혀 뒤 이미지까지 못 받았다 (멈춤만 끊어 새 탭으로 넘김)
+      const imgCl = +(r.headers.get("content-length") || 0);
+      if (imgCl > 0) jobEst("i:" + u, imgCl, true); // 이미지 예상 용량
+      const buf = await readAll(r, (d) => { jobAddGot("i:" + u, d); jobReport(); }); // 본문이 중간에 멈추면 순차 저장이 영원히 막혀 뒤 이미지까지 못 받았다 (멈춤만 끊어 새 탭으로 넘김)
       if (!buf.byteLength) throw 0; // 빈 응답은 파일명 번호만 소모하지 않게
       // 확장자는 URL보다 실제 응답 형식을 우선 (주소만 .jpg이고 내용은 png인 경우 방지)
       // image/x-png·image/pjpeg·image/svg(+xml 없음)처럼 옛 표기로 답하는 서버도 형식으로 읽는다
@@ -1104,12 +1217,14 @@
           : /^(jp2 |jpx |j2k )$/.test(tag(8, 4)) ? "jp2" : ext;
         else if ((b[0] === 0xff && b[1] === 0x0a) || tag(4, 4) === "JXL ") ext = "jxl";
       }
+      jobDone("i:" + u, buf.byteLength); // 실제 크기로 보정
       saveBlob([buf], "." + ext, `_${++imgCount}`);
       // 다시 받은 이미지도 영상과 같이 최신으로 옮겨 20000개 제한에서 먼저 지워지지 않게
       markDone(u, imgDoneEls.get(u));
       return 1;
       } finally { ts.done(); }
     } catch { // CORS로 막히면 새 탭에서 직접 저장, 팝업 차단이면 실패로 보고
+      jobFail("i:" + u); // 못 받은 이미지는 예상 총량에서 빼고 나머지로 계산
       if (controller?.signal.aborted) return -1; // 사용자가 취소한 경우 새 탭까지 열지 않는다
       const w = window.open(u, "_blank");
       if (w) { try { w.opener = null; } catch {} } // noopener를 쓰면 성공해도 null이 와 팝업 차단을 구분 못 하므로 연 뒤 끊음 (새 탭이 이 페이지를 조작하지 못하게)
@@ -1124,8 +1239,8 @@
     // 저장은 뒤에서 계속되거나, 북마크릿 재실행이 패널을 갈아치워도 저장이 겹치고,
     // 저장 중 이미지 선택이 비활성화한 저장 버튼을 다시 켜 같은 이미지를 두 번 받는다
     if (own) { // 이미지만 저장할 때도 동영상과 같은 구조: 무음 오디오·미디어 바·WakeLock·가드·일시정지/취소
+      jobStart(); // 이미지만 받아도 전체 예상 용량 기준으로 퍼센트 계산
       controller = new AbortController(); panel._r = true;
-      runDateTag = makeDateTag(); // 이미지만 저장할 때도 그 저장 시작 시간으로 통일
       panel._paused = false;
       pauseBtn.textContent = "일시정지";
       pauseBtn.setAttribute("aria-pressed", "false");
@@ -1135,18 +1250,22 @@
       closeBtn.style.display = "none";
       await startBackground();
     }
+    urls.forEach((u) => { if (!job || !job.items.has("i:" + u)) jobAddSized("i:" + u, u); }); // 예상 용량 뒤에서 확인
     const res = { saved: 0, opened: 0, failed: 0, cancelled: false };
     try {
       let done = 0;
       for (const u of urls) {
         while (panel._paused && !controller.signal.aborted) await sleep(200); // 일시정지는 이미지 사이에서 실제로 멈춤
         if (controller.signal.aborted) break; // 취소 뒤 남은 이미지는 저장하지 않는다
-        setStatus(`이미지 ${done}/${urls.length} 저장 중…`, urls.length ? done / urls.length : 1, false, true);
+        job.label = `이미지 ${done}/${urls.length} 저장 중…`;
+        jobReport(true); // 퍼센트는 개수 기준이 아니라 전체 예상 용량 기준
         const r = await saveImg(u);
         if (r > 0) res.saved++; else if (r === 0) res.opened++; else res.failed++;
         done++;
-        setStatus(`이미지 ${done}/${urls.length} 저장 중…`, urls.length ? done / urls.length : 1, false, true); // 이미지마다 미디어 바 퍼센트 갱신
+        job.label = `이미지 ${done}/${urls.length} 저장 중…`;
+        jobReport(true); // 이미지마다 미디어 바 퍼센트 갱신
       }
+      job.label = "";
     } finally {
       res.cancelled = controller.signal.aborted;
       if (own) {
@@ -1262,6 +1381,7 @@
       primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
       primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
       primaryBtn.onclick = async () => {
+        stampRun(); // 파일명 시간은 저장 버튼 누른 순간
         primaryBtn.disabled = true; // 저장 중 재클릭으로 같은 이미지가 두 번 저장되지 않게
         primaryBtn.style.opacity = "1";
         primaryBtn.textContent = "저장 중…";
@@ -1556,7 +1676,7 @@
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
   let vidLabel = "", lastMiniKey = "", lastStatusTxt = "", lastBarColor = "", lastMiniPct = ""; // 영상 개수 / 축소 상세·상태 문구·바 색 캐시 (같은 값이면 DOM을 다시 쓰지 않음)
-  const infoRank = (part) => /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^영상/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
+  const infoRank = (part) => /^이미지 \d+\/\d+/.test(part) ? -1 : /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^(영상|이미지) \d+\/\d+/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 이미지 개수·남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
   const setStatus = (txt, frac, say, forceMedia) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
     if (/[KMG]B/.test(txt)) { // 확대 정보 순서 항상: 남은 시간(있으면 맨 앞)·속도·받은 양·영상 개수
@@ -1586,8 +1706,8 @@
       : /^완료/.test(txt) && !/새 탭/.test(txt) ? "#30d158"
       : /^취소/.test(txt) ? C.sub : C.accent;
     if (barColor !== lastBarColor) { lastBarColor = barColor; barEl.style.background = barColor; miniBar.style.background = barColor; }
-    const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /영상 \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
-      .sort((a, b) => infoRank(a) - infoRank(b)); // 윗줄 남은 시간·속도, 아랫줄 받은 양·영상 개수
+    const miniParts = retrying ? [txt] : txt.split(" · ").filter((part) => /(영상|이미지) \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
+      .sort((a, b) => (/^(영상|이미지) \d+\/\d+/.test(a) ? 3 : infoRank(a)) - (/^(영상|이미지) \d+\/\d+/.test(b) ? 3 : infoRank(b))); // 윗줄 남은 시간·속도, 아랫줄 받은 양·개수
     const miniKey = miniParts.join("\u0001");
     if (miniKey !== lastMiniKey) {
       lastMiniKey = miniKey;
@@ -1701,7 +1821,7 @@
     retryBtn.hidden = true;
     panel._r = true;
     controller = new AbortController();
-    runDateTag = makeDateTag(); // 보조 트랙 재시도는 그 재시도 시작 시간
+    stampRun(); // 보조 트랙 재시도는 그 재시도 버튼 누른 시간
     primaryBtn.disabled = true;
     primaryBtn.style.opacity = "1"; // 다시 받는 중 주버튼이 비활성 투명도로 흐려지지 않게
     primaryBtn.textContent = "받는 중…";
@@ -1713,6 +1833,8 @@
     pauseBtn.textContent = "일시정지";
     pauseBtn.setAttribute("aria-pressed", "false");
     setStatus("실패한 오디오/자막 받는 중…", 0, true);
+    jobStart();
+    jobs.forEach((job2, i) => jobAdd("aux:" + i, job2.est || 0));
     let failed = 0;
     for (let i = 0; i < jobs.length; i++) {
       const job = jobs[i];
@@ -1720,8 +1842,9 @@
       const stopJob = () => jobCtrl.abort();
       if (controller.signal.aborted) jobCtrl.abort();
       else controller.signal.addEventListener("abort", stopJob, { once: true });
-      try { await downloadHls(job.segs, jobCtrl, job.suffix, job.cacheKey); }
+      try { await downloadHls(job.segs, jobCtrl, job.suffix, job.cacheKey, "aux:" + i, job.est || 0); }
       catch {
+        jobFail("aux:" + i);
         if (controller.signal.aborted) { failedAux.push(job, ...jobs.slice(i + 1)); break; }
         failed++; failedAux.push(job);
       } finally { controller.signal.removeEventListener("abort", stopJob); }
@@ -2113,6 +2236,7 @@
         catch (err) { if (ctrl.signal.aborted) throw err; firstErr = firstErr || err; }
       }
       if (!v) throw firstErr;
+      if (chosen.bw && v.dur) v.est = chosen.bw / 8 * v.dur; // 예상 용량: 대역폭×길이 (조각 평균으로 보정됨)
       // AUDIO 그룹을 지정하지 않은 muxed 변형은 이미 소리가 들어 있어, 다른 변형용
       // 오디오 렌디션을 또 받으면 같은 소리가 중복 파일로 저장된다 (자막은 이득이라 유지).
       // CODECS 표기가 없어 muxed인지 모르면 기존대로 오디오를 받는다
@@ -2137,16 +2261,16 @@
         } catch (err) { if (ctrl.signal.aborted) throw err; v.auxFailed++; }
       }
       if (audioUrl && !v.audio) {
-        try { v.audio = (await parsePlaylist(audioUrl, ctrl, depth + 1, vars)).segs; }
+        try { const ap = await parsePlaylist(audioUrl, ctrl, depth + 1, vars); v.audio = ap.segs; v.audioEst = ap.est || 0; }
         catch (err) { if (ctrl.signal.aborted) throw err; v.auxFailed++; }
       }
       if (subUrl && !v.subs) {
-        try { v.subs = (await parsePlaylist(subUrl, ctrl, depth + 1, vars)).segs; }
+        try { const sp = await parsePlaylist(subUrl, ctrl, depth + 1, vars); v.subs = sp.segs; v.subEst = sp.est || 0; }
         catch (err) { if (ctrl.signal.aborted) throw err; v.auxFailed++; }
       }
       return v;
     }
-    let keyUrl = null, keyIv = null, keyBad = false, mapUrl = null, mapRange = null, seq = 0;
+    let keyUrl = null, keyIv = null, keyBad = false, mapUrl = null, mapRange = null, seq = 0, dur = 0;
     let segRangeRaw = null, prevEnd = 0, prevUri = null, gapNext = false, segIdx = 0;
     const segs = [];
     for (const line of lines) {
@@ -2164,7 +2288,8 @@
         prevUri = uri;
         prevEnd = range ? range[1] + 1 : 0;
         segRangeRaw = null;
-      } else if (line === "#EXT-X-GAP" || is(line, "GAP:")) gapNext = true;
+      } else if (line.startsWith("#EXTINF:")) { const d = parseFloat(line.slice(8)); if (Number.isFinite(d) && d > 0) dur += d; }
+      else if (line === "#EXT-X-GAP" || is(line, "GAP:")) gapNext = true;
       else if (is(line, "MEDIA-SEQUENCE:")) {
         const seqRaw = +line.split(":")[1];
         seq = Number.isSafeInteger(seqRaw) && seqRaw >= 0 ? seqRaw : 0; // 음수·소수면 IV 파생이 깨져 복호화가 실패한다
@@ -2194,7 +2319,7 @@
     if (!segs.length) fail("no");
     // ENDLIST가 없으면 라이브·이벤트 방송이라 지금 목록에 있는 구간만 받는다.
     // 그냥 "완료"로 표시하면 전체를 받은 줄 알게 되므로 완료 문구에 알린다
-    return { segs, audio: null, subs: null, live: !lines.some((l) => l.startsWith("#EXT-X-ENDLIST")) };
+    return { segs, audio: null, subs: null, dur, live: !lines.some((l) => l.startsWith("#EXT-X-ENDLIST")) };
   }
 
 
@@ -2434,6 +2559,7 @@
       return segs.length ? segs : null;
     };
     let video = null, audio = null, subs = null, drmVideo = false, auxFailed = 0;
+    let est = 0, audioEst = 0, subEst = 0; // 예상 용량: 대역폭×Period 길이
     // 자막 mimeType이 application/dfxp+xml(TTML 프로파일)·application/webvtt·
     // application/x-srt로 오는 MPD는 text·ttml 표기가 없어 자막 세트가 종류 모름
     // 폴백으로 동영상 자리를 차지하거나 DRM 자막이 본편 DRM으로 표시됐다
@@ -2550,7 +2676,8 @@
         // 세트 안에서는 해상도 면적까지 보면서 세트끼리는 빼면, 대역폭이 같은
         // 720p60 세트가 1080p30 세트를 이겨 최고 화질이 아니게 된다 (HLS 변형과 같은 순서)
         .sort((a, b) => (b.kind - a.kind) || (b.segs.bw - a.segs.bw) || ((b.segs.area || 0) - (a.segs.area || 0)) || ((b.segs.fr || 0) - (a.segs.fr || 0)))[0]?.segs;
-      if (periodVideo) video = video ? video.concat(periodVideo) : periodVideo;
+      if (periodVideo) { video = video ? video.concat(periodVideo) : periodVideo;
+        if (periodVideo.bw) est += periodVideo.bw / 8 * (periodDur(period) || dur); }
       // 같은 언어 오디오 세트가 화질별로 나뉘면 대역폭 큰 쪽을 받는다 (언어 일치가 먼저).
       // 화면해설·코멘터리만 있을 때만 그걸 쓰고, 본편 오디오가 있으면 그 안에서 고른다
       // 부분 오디오(화면해설·코멘터리 등)는 본편 오디오가 없어도 받지 않는다 (HLS와 같은 기준)
@@ -2563,7 +2690,8 @@
             ? ((b.segs.ch || 0) - (a.segs.ch || 0)) || (b.segs.bw - a.segs.bw)
             : (b.segs.bw - a.segs.bw) || ((b.segs.ch || 0) - (a.segs.ch || 0))) ||
           ((b.segs.sr || 0) - (a.segs.sr || 0)))[0];
-      if (periodAudio) audio = audio ? audio.concat(periodAudio.segs) : periodAudio.segs;
+      if (periodAudio) { audio = audio ? audio.concat(periodAudio.segs) : periodAudio.segs;
+        if (periodAudio.segs.bw) audioEst += periodAudio.segs.bw / 8 * (periodDur(period) || dur); }
       // 이 Period 오디오만 DRM이라 빠졌으면 다른 Period 오디오가 있어도 조용히 빼지 않는다.
       // 같은 Period에 받을 수 있는 오디오가 뒤이어 있으면 빠진 게 아니므로 세지 않는다
       if (periodDrmAudio && !periodAudio) auxFailed++;
@@ -2572,22 +2700,26 @@
       const subLangPool = subPool.filter((c) => langMatch(c.lang));
       const periodSub = (subLangPool.length ? subLangPool : subPool)
         .sort((a, b) => (langRank(a.lang) - langRank(b.lang)) || (langSubRank(a.lang) - langSubRank(b.lang)) || ((b.main ? 1 : 0) - (a.main ? 1 : 0)) || (b.segs.bw - a.segs.bw))[0];
-      if (periodSub) subs = subs ? subs.concat(periodSub.segs) : periodSub.segs;
+      if (periodSub) { subs = subs ? subs.concat(periodSub.segs) : periodSub.segs;
+        if (periodSub.segs.bw) subEst += periodSub.segs.bw / 8 * (periodDur(period) || dur); }
       if (periodDrmSub && !periodSub) auxFailed++; // DRM 자막만 빠진 것도 조용히 넘기지 않는다
     }
     if (!video) fail(drmVideo ? "DRM" : "no");
     // 보호된 오디오를 건너뛰었으면 조용히 빼지 않고 완료 문구에 알린다 (HLS 보조 트랙과 같은 기준)
     // type="dynamic"인 MPD도 라이브라 지금 나온 구간만 받는다 (HLS ENDLIST 없음과 같은 기준)
-    return { segs: video, audio, subs, auxFailed, live: isLive };
+    return { segs: video, audio, subs, auxFailed, live: isLive, est, audioEst, subEst };
   }
 
   let savedBytes = 0;
-  // 파일명 날짜·시간 태그는 파일마다 저장된 시간이 아니라 다운로드 시작한 시간으로 통일한다
-  // (한 번의 다운로드에서 영상·보조 오디오/자막·이미지 전부 같은 태그)
-  let runDateTag = "";
-  const makeDateTag = (now = new Date()) => // 짧은 날짜 꼬리: 26D22 = 2026년 12월(December) 22일
-    "_" + String(now.getFullYear()).slice(2) + "JFMAMJJASOND"[now.getMonth()] + String(now.getDate()).padStart(2, "0") +
-    "_" + [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""); // 24시간 시분초
+  // 파일명: 225700_도메인_제목_261222.mp4 (시간_도메인_제목_날짜).
+  // 시간은 무조건 다운로드 버튼 누른 순간으로 통일한다 (한 번의 다운로드에서 전부 같은 시간)
+  let runTimeTag = "", runDateTag = "";
+  const makeRunTags = (now = new Date()) => ({
+    time: [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(""), // 24시간 시분초
+    date: "_" + String(now.getFullYear()).slice(2) +
+      String(now.getMonth() + 1).padStart(2, "0") + String(now.getDate()).padStart(2, "0"), // 261222 = 2026년 12월 22일
+  });
+  const stampRun = () => { const t = makeRunTags(); runTimeTag = t.time; runDateTag = t.date; };
   const resumeCache = new Map(); // 실패 시 받은 세그먼트를 들고 있다가 같은 후보 재시도 때 이어받기
   const saveBlob = (parts, ext, suffix = "") => {
     const total = parts.reduce((sum, part) => sum + (part.size ?? part.byteLength ?? 0), 0);
@@ -2601,9 +2733,10 @@
       // 다른 파일로 오인할 수 있어 함께 지운다 (이모지 결합용 U+200D는 남긴다)
       (title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "").trim() || "video")).slice(0, 120);
     const enc = new TextEncoder();
-    const dateTag = runDateTag || makeDateTag();
-    while (enc.encode(name + dateTag + suffix + ext).length > 240) name = name.slice(0, -1);
-    a.download = name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + dateTag + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
+    if (!runTimeTag) stampRun();
+    // 시간_도메인_제목_날짜 + 번호/보조 표시(_1·_a·_sub) + 확장자
+    while (enc.encode(runTimeTag + "_" + name + runDateTag + suffix + ext).length > 240) name = name.slice(0, -1);
+    a.download = runTimeTag + "_" + name.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.]+$/, "") + runDateTag + suffix + ext; // 서로게이트를 먼저 지워야 그 앞의 마침표·공백도 함께 정리됨
     (doc.body || doc.documentElement).append(a); // body 없는 페이지(프레임셋 등)에서도 저장되게
     a.click();
     a.remove();
@@ -2657,7 +2790,7 @@
     }
     return b;
   };
-  async function downloadHls(segs, ctrl, suffix = "", cacheKey = "") {
+  async function downloadHls(segs, ctrl, suffix = "", cacheKey = "", jobKey = "", est0 = 0) {
     const tasks = [], keyCache = {};
     let lastMap = null;
     for (const seg of segs) {
@@ -2674,34 +2807,24 @@
     const parts = cached && cached.sig === sig ? cached.parts : new Array(tasks.length);
     let next = 0, done = parts.filter(Boolean).length,
       doneBytes = parts.reduce((sum, part) => sum + (part ? part.size : 0), 0),
-      bytes = doneBytes, shown = 0;
-    if (done) setStatus(`이어받기 · ${done}/${tasks.length}부터 계속`, done / tasks.length, true);
+      bytes = doneBytes;
+    // 구간 길이가 전부 적혀 있으면 예상 용량이 정확하다 (BYTERANGE·SegmentList)
+    const rangeEst = tasks.length && tasks.every((t) => t.r)
+      ? tasks.reduce((sum, t) => sum + (t.r[1] - t.r[0] + 1), 0) : 0;
+    if (jobKey) { jobAdd(jobKey, rangeEst || est0, !!rangeEst); jobSetGot(jobKey, bytes); }
+    if (done) setStatus(`이어받기 · ${done}/${tasks.length}부터 계속`, jobKey ? jobFrac() : done / tasks.length, true);
     let limit = 3, active = 0, lastErr = 0;
-    const samples = [];
     const prog = () => {
       // 한 워커가 실패해 전체가 끝난 뒤에도 복호화 중이던 다른 워커가 늦게 끝나
       // prog를 부르면 실패·취소 문구를 진행 문구로 덮는다
       if (panel._paused || ctrl.signal.aborted) return; // 일시정지 표시 고정 (재개하면 다음 진행에서 갱신)
-      const now = performance.now();
-      if (now - shown < 150 && done < tasks.length) return;
-      shown = now;
-      // 일시정지·긴 멈춤 뒤 첫 표본을 멈춤 전 표본과 비교하면 속도가 멈춤 시간만큼
-      // 희석돼 남은 시간이 크게 튀고 보정값까지 오염된다. 간격이 크면 표본을 새로 시작한다
-      if (samples.length && now - samples[samples.length - 1][0] > 3000) samples.length = 0;
-      samples.push([now, bytes]);
-      while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
-      const [tOld, bOld] = samples[0];
-      const speed = now > tOld ? Math.max(0, (bytes - bOld) / 1048576 / ((now - tOld) / 1000)) : 0; // 재시도 롤백으로 받은 양이 줄면 음수 속도가 표시됐다
-      const estTotal = done >= 1 ? (doneBytes / done) * tasks.length : 0; // 받은 양 기준 퍼센트 (조각 개수면 뚝뚝 뜀)
-      const etaSec = estTotal && speed > 0 ? Math.ceil(Math.max(0, estTotal - bytes) / 1048576 / speed) : 0;
-      const eta = etaSec
-        ? " · " + fmtEta(etaSec)
-        : "";
-      const est = estTotal ? " / 약 " + fmtSize(estTotal) : "";
-      setStatus(
-        `${fmtSize(bytes)}${est} · ${fmtSpeed(speed)}${eta}`,
-        estTotal ? Math.min(done >= tasks.length ? 1 : .99, bytes / estTotal) : done / tasks.length
-      );
+      if (!jobKey) return;
+      // 예상 용량: 구간 합이 정확하면 그 값, 아니면 끝난 조각 평균×전체 조각 수
+      // (첫 조각 전에는 대역폭×길이 추정 유지). 전체 퍼센트는 jobReport가 합산한다
+      const estTotal = rangeEst || (done >= 1 ? (doneBytes / done) * tasks.length : 0);
+      if (estTotal) jobEst(jobKey, estTotal, !!rangeEst);
+      jobSetGot(jobKey, bytes);
+      jobReport(done >= tasks.length);
     };
     const ramp = setInterval(() => {
       // 일시정지 중에는 오류가 없다고 동시 개수를 올리지 않는다. 오래 멈췄다 재개하면
@@ -2773,12 +2896,13 @@
     const extMap = { webvtt: "vtt", mp4a: "m4a", cmfa: "m4a", cmfv: "mp4", sami: "smi", aif: "aiff" };
     let ext = extM ? "." + (extMap[extM[1].toLowerCase()] || extM[1].toLowerCase())
       : "." + (first.m || /\.(m4s|mp4)$/i.test(first.u.split(/[?#]/)[0]) ? "mp4" : "ts"); // 쿼리 값의 .mp4를 확장자로 오인하면 ts가 mp4로 저장됨
+    if (jobKey) { jobDone(jobKey, doneBytes); jobReport(true); } // 실제 크기로 보정
     if (ext === ".xml") ext = /_sub$/.test(suffix) ? ".ttml" : ".ts"; // TTML 자막 세그먼트는 .xml로 오기도 한다 (자막이 아니면 기존대로 ts)
     if (ext === ".mp4" && /_a$/.test(suffix)) ext = ".m4a"; // fMP4 오디오 트랙(_a)은 영상 파일로 보이지 않게
     saveBlob(parts, ext, suffix);
   }
 
-  async function downloadFile(candItem, ctrl, suffix = "") {
+  async function downloadFile(candItem, ctrl, suffix = "", jobKey = "") {
     let bytes = 0, shown = 0, total = 0;
     const samples = [];
     const parts = [];
@@ -2795,12 +2919,14 @@
           if (!cr || +cr[1] !== startAt) { try { res.body?.cancel(); } catch {} fail("416"); }
         }
         const cl = +(res.headers.get("content-length") || 0);
-        if (cl) total = startAt && res.status === 206 ? startAt + cl : cl;
+        if (cl) { total = startAt && res.status === 206 ? startAt + cl : cl;
+          if (jobKey) jobEst(jobKey, total, true); } // 직접 파일은 Content-Length가 예상 용량
         const reader = res.body?.getReader();
         if (!reader) {
           const b = new Uint8Array(await res.arrayBuffer());
           const take = startAt && res.status === 200 ? b.slice(startAt) : b;
           parts.push(take); bytes += take.byteLength;
+          if (jobKey) { jobSetGot(jobKey, bytes); jobReport(true); }
           return "done";
         }
         let skip = startAt && res.status === 200 ? startAt : 0;
@@ -2822,19 +2948,11 @@
     const buf = new Uint8Array(bytes);
     { let off = 0; for (const p of parts) { buf.set(p, off); off += p.byteLength; } }
     function onFileBytes(d) {
-      // HLS prog와 같은 기준: 일시정지·취소 뒤 늦게 온 바이트가 그 문구를 진행 문구로 덮지 않게
-      // (일시정지 중에는 전송이 끊겨 있어 늦게 온 바이트가 문구를 덮지 않게)
+      // 일시정지·취소 뒤 늦게 온 바이트가 그 문구를 진행 문구로 덮지 않게
       if (panel._paused || ctrl.signal.aborted) return;
-      const now = performance.now();
-      if (now - shown < 150) return;
-      shown = now;
-      if (samples.length && now - samples[samples.length - 1][0] > 3000) samples.length = 0; // HLS prog와 같은 기준: 일시정지·멈춤 뒤 속도·남은 시간 오염 방지
-      samples.push([now, bytes]);
-      while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
-      const [tOld, bOld] = samples[0];
-      const speed = now > tOld ? Math.max(0, (bytes - bOld) / 1048576 / ((now - tOld) / 1000)) : 0; // 재시도 롤백으로 받은 양이 줄면 음수 속도가 표시됐다
-      const eta = total && speed > 0 ? " · " + fmtEta(Math.ceil(Math.max(0, total - bytes) / 1048576 / speed)) : "";
-      setStatus(`${fmtSize(bytes)}${total ? " / " + fmtSize(total) : ""} · ${fmtSpeed(speed)}${eta}`, total ? bytes / total : null);
+      if (!jobKey) return;
+      jobSetGot(jobKey, bytes); // 전체 퍼센트는 영상+이미지 합산으로 jobReport가 표시
+      jobReport();
     }
     const head = new TextDecoder().decode(buf.slice(0, 64)).trimStart().toLowerCase();
     if (/^(<[!?a-z]|[{[]|#extm3u)/.test(head)) fail("html"); // <Error> XML·주석으로 시작하는 HTML·플레이리스트 텍스트를 영상 파일로 저장하고 완료로 표시하지 않게 (probe와 같은 기준)
@@ -2860,11 +2978,13 @@
       else if (b[0] === 0x47 && b[188] === 0x47 && b[376] === 0x47) ext = "ts";
       else if (b[4] === 0x47 && b[196] === 0x47 && b[388] === 0x47) ext = "m2ts";
     }
+    if (jobKey) { jobDone(jobKey, bytes); jobReport(true); } // 실제 크기로 보정
     saveBlob([buf], "." + ext, suffix);
   }
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || panel._choosing || !list.length) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 다운로드가 겹침
+    stampRun(); // 파일명 시간은 확인·선택 대기가 아니라 다운로드 버튼 누른 순간
     if (!selected.size && !selectedImgs.size && list.length > 1) { // 아무것도 안 골랐으면 전체 다운로드 (이미지 포함)
       list.forEach((_, i) => { if (probeOk[i] !== false) selected.add(i); });
       setImgsSelected(true);
@@ -2914,6 +3034,9 @@
     queuedImgs.clear(); selectedImgs.forEach((u) => queuedImgs.add(u));
     vidQueue.length = 0; vidQueued.clear();
     [...selected].sort((a, b) => a - b).forEach((i) => { vidQueued.add(i); vidQueue.push(i); });
+    jobStart(); // 영상+이미지 전체를 하나의 작업으로 예상 용량 기준 퍼센트 계산
+    vidQueue.forEach((i) => { if (list[i].type === "FILE") jobAddSized("v:" + i, list[i].u); else jobAdd("v:" + i); });
+    queuedImgs.forEach((u) => jobAddSized("i:" + u, u));
     addImgBtn.hidden = !(imgUrls.length || list.length > 1); if (!addImgBtn.hidden) syncAddImgBtn();
     panel._r = true;
     failedAux = []; retryBtn.hidden = true;
@@ -2932,7 +3055,6 @@
     // 영상·이미지 선택과 추출은 다운로드 중에도 가능 (+로 추가)
     controller = new AbortController();
     savedBytes = 0;
-    runDateTag = makeDateTag(); // 영상·보조 트랙·이미지 전부 이 시작 시간 태그를 쓴다
     // 다운로드 중엔 페이지의 모든 영상을 일시정지해 회선을 아낀다 (주소를 떼면 받아둔 버퍼까지 버려져 유지).
     // 끝나면 각 영상의 preload·재생 상태를 원래대로 되돌린다
     const pageVids = [...doc.querySelectorAll("video")].map((v) =>
@@ -2950,24 +3072,24 @@
       // 본편을 이미 저장한 뒤 오디오·자막만 실패하면 항목 전체가 실패로 표시되고
       // "받음" 기록도 안 남아 본편까지 다시 받게 된다. 보조 트랙 실패는 따로 세어
       // 완료 문구에 알리고, 사용자 취소(부모 abort)일 때만 그대로 던진다
-      const downloadAux = async (segs, suffix, cacheKey) => {
+      const downloadAux = async (segs, suffix, cacheKey, jobKey, est) => {
         if (!segs) return;
+        jobAdd(jobKey, est || 0); // 보조 오디오/자막도 예상 총량에 포함
         // 트랙마다 자식 컨트롤러를 따로 쓴다. downloadHls가 실패 시 자기 컨트롤러를
         // abort하므로, 공유하면 오디오 실패가 뒤의 자막까지 stop으로 막는다
         const auxCtrl = new AbortController();
         const stopAux = () => auxCtrl.abort();
         if (controller.signal.aborted) auxCtrl.abort();
         else controller.signal.addEventListener("abort", stopAux, { once: true });
-        try { await downloadHls(segs, auxCtrl, suffix, cacheKey); }
-        catch (err) { if (controller.signal.aborted) throw err; auxFailed++; failedAux.push({ segs, suffix, cacheKey }); }
+        try { await downloadHls(segs, auxCtrl, suffix, cacheKey, jobKey, est || 0); }
+        catch (err) { jobFail(jobKey); if (controller.signal.aborted) throw err; auxFailed++; failedAux.push({ segs, suffix, cacheKey, est: est || 0 }); }
         finally { controller.signal.removeEventListener("abort", stopAux); }
       };
       for (let n = 0; vidQueue.length; n++) { // 1개씩 순서대로, 다운로드 중 +로 추가하면 뒤에 이어 받음
         const itemIdx = vidQueue.shift();
         const item = list[itemIdx];
         items.push(item);
-        vidLabel = vidQueued.size > 1 ? `영상 ${n + 1}/${vidQueued.size}` : "";
-        etaSmooth = 0; // 새 영상마다 보정 초기화
+        vidLabel = vidQueued.size > 1 ? `영상 ${n + 1}/${vidQueued.size}` : ""; // 남은 시간 보정은 전체 작업 기준으로 유지
         const tag = vidQueued.size > 1 ? "_" + (n + 1) : "";
         // 항목마다 자식 컨트롤러를 쓴다. downloadHls는 실패 시 형제 워커를 멈추려고
         // 자기 컨트롤러를 abort하는데, 공유 컨트롤러를 쓰면 그 abort가 다음 항목과
@@ -2979,23 +3101,27 @@
         else controller.signal.addEventListener("abort", stopItem, { once: true });
         try {
           if (item.type === "HLS" || item.type === "DASH") {
-            const { segs, audio, subs, auxFailed: auxParseFailed = 0, live } = item.type === "HLS"
+            const { segs, audio, subs, auxFailed: auxParseFailed = 0, live, est, audioEst, subEst } = item.type === "HLS"
               ? await parsePlaylist(item.u, itemCtrl)
               : await parseDash(item.u, itemCtrl);
             auxFailed += auxParseFailed; // 목록 단계에서 빠진 오디오·자막도 완료 문구에 반영
             if (live) livePartial = true; // 라이브면 지금까지 나온 부분만 저장됨을 완료 문구에 알린다
+            if (est) jobEst("v:" + itemIdx, est);
+            if (audio) jobAdd("v:" + itemIdx + "_a", audioEst || 0); // 보조 트랙도 분모에 미리 포함
+            if (subs) jobAdd("v:" + itemIdx + "_sub", subEst || 0);
             // 이어받기 키에 파일명 태그(_1 등)를 넣으면 선택 개수가 달라질 때 키가 바뀌어
             // 보관해둔 세그먼트를 못 찾는다. 후보 주소는 목록 안에서 유일하니 주소만으로 충분
-            await downloadHls(segs, itemCtrl, tag, item.u);
-            await downloadAux(audio, tag + "_a", item.u + "_a");
-            await downloadAux(subs, tag + "_sub", item.u + "_sub");
+            await downloadHls(segs, itemCtrl, tag, item.u, "v:" + itemIdx, est || 0);
+            await downloadAux(audio, tag + "_a", item.u + "_a", "v:" + itemIdx + "_a", audioEst || 0);
+            await downloadAux(subs, tag + "_sub", item.u + "_sub", "v:" + itemIdx + "_sub", subEst || 0);
           } else {
-            await downloadFile(item, itemCtrl, tag);
+            await downloadFile(item, itemCtrl, tag, "v:" + itemIdx);
           }
           if (controller.signal.aborted) throw new Error("stop"); // 취소 뒤에는 받음 기록을 남기지 않음
           results.push({ status: "fulfilled" });
           markDone(item.u, rows[itemIdx] && rows[itemIdx]._doneEl); // 완료 즉시 "다운로드 받음" 표시
         } catch (err) {
+          jobFail("v:" + itemIdx); jobFail("v:" + itemIdx + "_a"); jobFail("v:" + itemIdx + "_sub"); // 실패 항목은 분모에서 제외
           results.push({ status: "rejected", reason: err });
           if (err && err.message === "stop" && controller.signal.aborted) break; // 사용자 취소일 때만 전체 중단
         } finally {
