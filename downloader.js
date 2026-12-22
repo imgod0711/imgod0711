@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.3-dev";
+  const VER = "2.6.4-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -3295,5 +3295,10 @@
     refreshSelection();
     if (list[0].sure) primaryBtn.click(); // 다중 선택과 같은 로직으로 바로 시작 (중복 검증 제거)
     else probePromise.then((oks) => { if (oks[0] && panel.isConnected) primaryBtn.click(); });
+  } else if (!list.length && imgUrls.some((u) => !histHas(u))) { // 이미지만 있어도 자동으로 다운로드 (이미 받은 건 제외)
+    setImgsSelected(true);
+    [...selectedImgs].forEach((u) => { if (histHas(u)) selectedImgs.delete(u); });
+    refreshSelection();
+    primaryBtn.click();
   }
 })();
