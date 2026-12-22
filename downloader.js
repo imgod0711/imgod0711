@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.1-dev";
+  const VER = "2.4.2-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -507,7 +507,7 @@
     "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
     "width:min(560px,calc(100% - 24px));max-height:calc(100vh - 24px);" +
     "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
-    "margin:0;padding:0;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
+    "margin:0;padding:0;inset:auto;border:0;background:transparent;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
   panel.style.width = panelW;
   panel.style.left = panelLeft;
   panel.style.colorScheme = dark ? "dark" : "light"; // 패널 테마와 스크롤바 등 시스템 렌더링 색을 맞춤 (사이트 테마와 달라도 패널 안은 일관)
@@ -1377,7 +1377,29 @@
       if (under && under !== panel) under.click();
     }, 350);
   };
+  // 가장 위에 뜨게: z-index 최대 + 팝오버 최상위 레이어(top layer) 사용.
+  // 사이트가 나중에 요소를 붙여 덮으면 다시 맨 뒤로 옮기고, 전체화면이면 그 안으로 넣는다
+  panel.popover = "manual";
+  const showTop = () => { try { if (!panel.matches(":popover-open")) panel.showPopover(); } catch {} };
   doc.documentElement.append(panel);
+  showTop();
+  const topObs = new MutationObserver(() => {
+    if (!panel.isConnected) { topObs.disconnect(); return; }
+    const host = doc.fullscreenElement || doc.documentElement;
+    if (panel.parentNode !== host || host.lastElementChild !== panel) {
+      try { panel.hidePopover(); } catch {}
+      host.append(panel);
+      showTop();
+    }
+  });
+  topObs.observe(doc.documentElement, { childList: true });
+  doc.addEventListener("fullscreenchange", () => {
+    if (!panel.isConnected) return;
+    const host = doc.fullscreenElement || doc.documentElement;
+    try { panel.hidePopover(); } catch {}
+    host.append(panel);
+    showTop();
+  });
   const onScroll = (e) => {
     if (!panel.isConnected) { // 패널이 사라졌으면 리스너도 정리 (실행할 때마다 쌓이지 않게)
       removeEventListener("scroll", onScroll, { capture: true });
