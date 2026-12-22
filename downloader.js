@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.4.9-dev";
+  const VER = "2.4.11-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -519,7 +519,7 @@
   panel.id = "_v";
   panel.lang = "ko"; // 섀도우 DOM 안 한국어 UI가 페이지 언어로 읽히지 않게
   panel.style.cssText =
-    "position:fixed!important;top:12px;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
+    "position:fixed!important;top:72px;top:max(72px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);" +
     "width:min(560px,calc(100% - 24px));max-height:calc(100vh - 24px);" +
     "max-height:calc(100dvh - max(24px,env(safe-area-inset-top) + 12px));overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;" + // safe-area만큼 top이 내려가도 패널 아래쪽이 화면 밖으로 밀리지 않게
     "margin:0;padding:0;inset:auto;border:0!important;background:transparent!important;box-shadow:none!important;z-index:2147483647;box-sizing:border-box;contain:layout style paint";
@@ -922,9 +922,10 @@
     "다운로드");
   const syncPrimaryBtn = () => { // 주 버튼 문구·활성 상태를 한곳에서 맞춤
     primaryBtn.textContent = selected.size > 1 ? `다운로드 (${selected.size}개)` :
-      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "다운로드";
-    primaryBtn.disabled = !selected.size && !selectedImgs.size;
-    primaryBtn.style.opacity = selected.size || selectedImgs.size ? "1" : ".45";
+      !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
+      !selected.size && list.length > 1 ? "전체 다운로드" : "다운로드";
+    primaryBtn.disabled = !selected.size && !selectedImgs.size && list.length <= 1;
+    primaryBtn.style.opacity = primaryBtn.disabled ? ".45" : "1";
   };
   const queuedImgs = new Set(); // 다운로드 중 +로 추가한 이미지 (영상 끝나면 저장)
   const vidQueue = []; // 다운로드 중 +로 추가한 영상 대기열
@@ -2694,6 +2695,10 @@
 
   primaryBtn.onclick = async (e) => {
     if (panel._r || panel._choosing || !list.length) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 다운로드가 겹침
+    if (!selected.size && !selectedImgs.size && list.length > 1) { // 아무것도 안 골랐으면 전체 다운로드
+      list.forEach((_, i) => { if (probeOk[i] !== false) selected.add(i); });
+      refreshSelection();
+    }
     if (!probeDone && selected.size) { // 확인 전에 시작하면 받을 수 없는 후보까지 받으려다 실패한다 (이미지만 저장은 기다리지 않음)
       panel._choosing = true;
       try { await probePromise; } finally { panel._choosing = false; }
