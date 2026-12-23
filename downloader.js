@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.114-dev";
+  const VER = "2.6.126-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -32,7 +32,8 @@
     if (/videoobject/i.test(types)) return false;
     const enc = [].concat(v?.encodingFormat || []).join(" ");
     return /(?:imageobject|audioobject|photograph)/i.test(types)
-      || /(?:^|[\s,;])(?:image|audio)\//i.test(enc);
+      // encodingFormat을 "\"image/jpeg\""처럼 따옴표·괄호로 감싼 표기도 같은 기준으로 뺀다
+      || /(?:^|[\s,;"'(\[])(?:image|audio)\//i.test(enc);
   };
   // JSON-LD에만 대표 이미지를 적은 페이지도 og:image·마이크로데이터와 같은 기준으로
   // 본다. 썸네일 후보와 이미지 추출 제외 목록이 같은 목록을 봐야 한쪽만 빠지지 않는다
@@ -137,7 +138,10 @@
     // charset="euc-kr"처럼 따옴표·공백이 낀 표기도 text()는 존중하는데 정규식이
     // 놓치면 utf-8로 읽어 세그먼트 주소가 깨진다
     const cs = ((res.headers.get("content-type") || "").match(/charset\s*=\s*["']?([\w-]+)/i) || [])[1];
-    try { return new TextDecoder(cs || "utf-8").decode(buf); }
+    try { return new TextDecoder(cs || "utf-8").decode(buf); } catch {}
+    // charset=euc_kr·windows_1252처럼 밑줄로 적는 서버는 TextDecoder가 라벨로
+    // 안 받아 utf-8로 읽으면 세그먼트 주소의 한글이 깨진다. 하이픈 표기로 한 번 더
+    try { return new TextDecoder(cs.replace(/_/g, "-")).decode(buf); }
     catch { return new TextDecoder().decode(buf); } // 모르는 charset 표기는 utf-8로
   };
   const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)").matches;
@@ -289,11 +293,13 @@
     // (파일 확장자 목록은 FILE_EXT와 같은 목록, audio/mp4처럼 슬래시 뒤 이름은 안 본다)
     // "mp4,webm"·"application/octet-stream,video/mp4"처럼 쉼표로 이은 목록도 같은
     // 기준으로 본다. 쉼표 뒤 공백이 없거나 뭉뚱그린 형식이 앞에 있으면 영상 표기가
-    // 있어도 후보가 통째로 빠진다 (HLS·DASH 표기는 이미 어디에 있어도 읽는다)
+    // 있어도 후보가 통째로 빠진다 (HLS·DASH 표기는 이미 어디에 있어도 읽는다).
+    // "\"video/mp4\""·'mp4'·(video/webm)처럼 따옴표·괄호로 감싼 표기도 같은 기준이다
+    // (audio/mp4처럼 슬래시 뒤 이름은 감싸도 여전히 안 본다)
     const knownOf = (t) => /mpegurl|\b(?:hls|m3u8)\b/i.test(t || "") ? "HLS!"
       : /dash|\bmpd\b/i.test(t || "") ? "DASH!"
-      : /(?:^|[\s,;])(?:video\/|application\/(?:x-|vnd\.ms-|vnd\.rn-)?(?:mp4|matroska|quicktime|mov|mkv|m4v|flv|wmv|asf|f4v|avi|mpeg|ogg|ogv|webm|3g2|divx|rmvb|realmedia|m2v|msvideo|m2ts|mts|vob)\b)/i.test(t || "")
-        || new RegExp("(?:^|[\\s,;])\\.?(?:" + FILE_EXT + ")(?=[\\s,;]|$)", "i").test(t || "") ? "FILE!" : null; // !는 type 표기라 확장자보다 우선한다는 표시 (addCand)
+      : /(?:^|[\s,;"'(\[])(?:video\/|application\/(?:x-|vnd\.ms-|vnd\.rn-)?(?:mp4|matroska|quicktime|mov|mkv|m4v|flv|wmv|asf|f4v|avi|mpeg|ogg|ogv|webm|3g2|divx|rmvb|realmedia|m2v|msvideo|m2ts|mts|vob)\b)/i.test(t || "")
+        || new RegExp("(?:^|[\\s,;\"'(\\[])\\.?(?:" + FILE_EXT + ")(?=[\\s,;\"')\\]]|$)", "i").test(t || "") ? "FILE!" : null; // !는 type 표기라 확장자보다 우선한다는 표시 (addCand)
     // video/source 태그와 data-* 속성. video 요소나 그 안 source의 주소는
     // 확장자가 없어도 브라우저가 재생하는 미디어라 종류를 아는 것으로 본다
     // (picture source는 이미지라 제외, data-*는 종류를 모르므로 확장자 기준 유지)
@@ -386,7 +392,7 @@
       // JSON-LD와 같은 기준: encodingFormat이 image/*·audio/*면 종류 표기
       // (itemtype·typeof)가 없어도 대표 이미지·오디오라 영상에서 뺀다
       // (VideoObject로 적힌 경우는 아래에서 유지, 중첩 범위 것은 위에서 제외)
-      if (/(?:^|[\s,;])(?:image|audio)\//i.test(enc)) return null;
+      if (/(?:^|[\s,;"'(\[])(?:image|audio)\//i.test(enc)) return null; // 따옴표·괄호로 감싼 표기도 JSON-LD와 같은 기준
       return knownOf(enc) || "FILE?";
     };
     // RDFa는 주소 값을 resource=에, object는 data=에 적기도 해 그 표기만 있는
@@ -757,21 +763,46 @@
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
   };
-  const histKey = (u) => { try { const x = new URL(u);
-    // 토큰·서명 쿼리로만 영상을 구분하는 사이트가 있어, 다른 영상이 같은 기록으로
-    // 겹치지 않게 토큰류도 키에 넣는다. 추적·만료 시각만 뺀다
-    const q = [...x.searchParams].filter(([k]) =>
+  // 받은 기록은 기본적으로 주소만으로 저장한다 (제목은 넣지 않는다 — 버전마다
+  // 제목 추출이 달라 같은 영상 기록이 안 맞는 원인이었다). 추적·만료 쿼리만 빼고
+  // 나머지 쿼리는 순서와 무관하게 넣으며, 토큰이 매번 바뀌는 사이트를 위해
+  // 쿼리 없는 주소 키도 함께 저장한다
+  const histQuery = (x, legacy) => [...x.searchParams].filter(([k]) =>
       !/^(?:utm_)/i.test(k) &&
-      !/^(?:expires?|exp|fbclid|gclid)$/i.test(k))
-      .sort(([a, av], [b, bv]) => a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0)
-      .map(([k, v]) => k + "=" + v).join("&");
-    return histHash(x.host + x.pathname + (q ? "?" + q : "") + "|" + title); } catch { return histHash(u + "|" + title); } }; // 주소가 같아도 제목이 다르면 다른 영상으로 구분 (토큰 주소 재사용 사이트)
-  // 토큰이 매번 바뀌는 사이트는 쿼리 포함 키가 안 맞아 기록이 안 남는 것처럼 보인다.
-  // 쿼리 없는 키도 함께 저장·확인해 토큰이 바뀌어도 같은 영상으로 알아본다
-  const histKeys = (u) => {
+      !(legacy
+        ? /^(?:expires?|exp|fbclid|gclid|token|sig|signature|auth|access_token)$/i.test(k) || /^(?:x-amz-|x-goog-)/i.test(k)
+        : /^(?:expires?|exp|fbclid|gclid)$/i.test(k)))
+    .sort(([a, av], [b, bv]) => a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0)
+    .map(([k, v]) => k + "=" + v).join("&");
+  const histKey = (u) => { try { const x = new URL(u);
+    const q = histQuery(x, false);
+    return histHash(x.host + x.pathname + (q ? "?" + q : "")); } catch { return histHash(u); } };
+  // 저장 키는 주소만 (쿼리 포함 + 쿼리 없음)
+  const histStoreKeys = (u) => {
     const keys = [histKey(u)];
-    try { const x = new URL(u); keys.push(histHash(x.host + x.pathname + "|" + title)); } catch {}
-    return keys;
+    try { const x = new URL(u); keys.push(histHash(x.host + x.pathname)); } catch {}
+    return [...new Set(keys)];
+  };
+  // 읽을 때는 옛 버전 기록도 알아본다: 제목 포함 키, 토큰 쿼리를 뺀 옛 키,
+  // 마스터/화질별 목록 주소 차이까지 함께 확인한다 (저장은 주소만)
+  const histKeys = (u) => {
+    const keys = [...histStoreKeys(u)];
+    try {
+      const x = new URL(u);
+      const base = x.host + x.pathname;
+      const curQ = histQuery(x, false), legacyQ = histQuery(x, true);
+      const dir = x.pathname.replace(/\/(?:(?:144|240|360|480|540|720|1080|1440|2160)p?|\d{3,4}p|hd|sd|uhd|fhd)(?=\/|$)/gi, "");
+      let stem = (dir.split("/").pop() || "").replace(/\.[^.]+$/, "").replace(/[-_](?:(?:144|240|360|480|540|720|1080|1440|2160)p?|\d{3,4}p|hd|sd|uhd|fhd)$/i, "");
+      if (/^(?:master|playlist|index|chunklist.*|variant.*|stream.*|video|media)$/i.test(stem)) stem = "";
+      keys.push(
+        histHash(base + (curQ ? "?" + curQ : "") + "|" + title),
+        histHash(base + "|" + title),
+        histHash(base + (legacyQ ? "?" + legacyQ : "") + "|" + title),
+        histHash(x.host + dir.replace(/\/[^/]*$/, "/") + stem + "|" + title),
+      );
+      if (legacyQ && legacyQ !== curQ) keys.push(histHash(base + "?" + legacyQ));
+    } catch {}
+    return [...new Set(keys)];
   };
   const histHas = (u) => histKeys(u).some((k) => doneHist.has(k));
   // FILE 확장자는 경로 끝을 먼저 본다. 주소 전체에서 찾으면 .webm 파일도 서명 쿼리의 file=video.mp4 때문에 .mp4로 저장된다.
@@ -802,7 +833,7 @@
   const doneIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="filter:drop-shadow(0 1px 3px rgba(0,0,0,.45))"><circle cx="12" cy="12" r="10" fill="#30d158" stroke="rgba(255,255,255,.85)" stroke-width="1.4"/><path d="M8 12.5l2.6 2.6L16 9.5"/></svg>`;
   // 다운로드가 완료되면 바로 기록하고 항목에 받음 아이콘을 띄운다
   const markDone = (u, doneEl) => {
-    try { histKeys(u).forEach((k) => { doneHist.delete(k); doneHist.add(k); }); saveHist(); } catch {}
+    try { histStoreKeys(u).forEach((k) => { doneHist.delete(k); doneHist.add(k); }); saveHist(); } catch {}
     if (doneEl) { doneEl.innerHTML = doneIcon; doneEl.setAttribute("aria-label", "다운로드 받음"); }
   };
   const imgDoneEls = new Map(); // 이미지 주소 -> 받음 표시 요소
@@ -833,7 +864,9 @@
   };
   const jobAdd = (key, est = 0, exact = false) => {
     const e = jobEntry(key);
-    if (est > 0 && !e.done) { e.est = Math.max(est, e.got); if (exact) e.exact = true; }
+    // 대역폭×길이가 넘쳐 Infinity가 되면 퍼센트가 0에 붙고 "InfinityGB"로 표시된다.
+    // jobEst와 같은 기준으로 버리고 조각 평균·크기 확인 추정으로 진행한다
+    if (est > 0 && Number.isFinite(est) && !e.done) { e.est = Math.max(est, e.got); if (exact) e.exact = true; }
     return e;
   };
   const jobEst = (key, est, exact = false) => { // 추정 갱신 (줄어들 수도 있음: 조각 평균이 안정되면 분모도 안정)
@@ -2668,8 +2701,11 @@
   // 귀·LFE·높이 채널을 합쳐 센다. HLS·DASH 같은 기준으로 실제 채널 수를 센다.
   // "5,1"·"7,1/JOC" 소수점 쉼표 표기도 같은 값이라 구분자를 쉼표로 적어도 센다
   // (둘째 자리는 LFE 0/1뿐이라 천 단위 쉼표와 겹치지 않는다)
+  // "5.1ch"·"6ch"·"2 channels"처럼 단위를 붙이는 인코더도 fps·kbps·px 단위 표기와
+  // 같은 기준으로 읽는다 (안 읽으면 0이 돼 같은 언어에서 채널 많은 트랙이 밀린다)
+  // "5.1-channel"·"2-channel"처럼 하이픈·밑줄로 이어 적는 표기도 같은 기준이다
   const chVal = (v) => {
-    const s = String(v || "").trim().split("/")[0].trim();
+    const s = String(v || "").trim().split("/")[0].trim().replace(/[\s_-]*(?:ch|channels?)$/i, "");
     if (/^\d+$/.test(s)) return +s;
     const m = s.match(/^(\d+)[.,]([01])(?:[.,](\d+))?$/);
     return m ? +m[1] + +m[2] + (+m[3] || 0) : 0;
@@ -2692,14 +2728,25 @@
   // 먼저 적힌 저화질이 최고 화질로 뽑힌다. HLS·DASH 같은 기준으로 읽는다 (깨진 값은 0).
   // "5,5Mbps"·"0,8M" 소수점 쉼표도 단위가 있을 때만 읽는다 (소수 부분 1~2자리라
   // 천 단위 쉼표와 겹치지 않고, 단위 없는 "5,5"는 깨진 값으로 기존대로 0)
+  // "5Mbit/s"·"5000kbit/s" 표기도 같은 기준으로 읽는다 (단 "5MB/s"는 바이트라
+  // 8배 차이가 나므로 읽지 않고 깨진 값으로 둔다)
+  // "5Mb/s"·"5000Kb/s"처럼 소문자 b(비트)로 줄여 적는 표기도 같은 기준이다
+  // (대문자 B/s는 바이트라 아래에서 먼저 거른다)
+  // "5 Mbit / s"·"5 Mb / s"처럼 슬래시 양쪽에 공백을 두는 표기도 같은 기준이다
+  // (공백을 먼저 붙여야 "5 MB / s" 바이트 표기도 아래에서 걸러진다)
+  // "5M bit/s"·"5M b/s"·"5M bps"처럼 접두사와 단위 사이에 공백을 두는 표기도
+  // 같은 기준이다 (대문자 B 바이트 표기 "5M B/s"·"5M Bps"는 붙이지 않아 걸러진다)
   const bwVal = (v) => {
-    let t = String(v || "").trim();
+    let t = String(v || "").trim().replace(/\s*\/\s*/g, "/")
+      .replace(/([gmkGMK])\s+(bits?\/s)/gi, "$1$2")
+      .replace(/([gmkGMK])\s+(bps|b\/s)/g, "$1$2");
+    if (/B\/s$/.test(t)) return 0; // MB/s·KB/s 바이트 표기 (Mb/s 비트 표기와 구분)
     if (t.includes(",")) {
-      if (/^\d{1,3}(,\d{3})+(\.\d+)?\s*(gbps|mbps|kbps|bps|g|m|k)?$/i.test(t)) t = t.replace(/,/g, "");
-      else if (/^\d+,\d{1,2}\s*(gbps|mbps|kbps|bps|g|m|k)$/i.test(t)) t = t.replace(",", ".");
+      if (/^\d{1,3}(,\d{3})+(\.\d+)?\s*(gbps|mbps|kbps|bps|g|m|k|[gmk]?bits?\/s|[gmk]b\/s)?$/i.test(t)) t = t.replace(/,/g, "");
+      else if (/^\d+,\d{1,2}\s*(gbps|mbps|kbps|bps|g|m|k|[gmk]?bits?\/s|[gmk]b\/s)$/i.test(t)) t = t.replace(",", ".");
       else return 0;
     }
-    const m = t.match(/^(\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(gbps|mbps|kbps|bps|g|m|k)?$/i);
+    const m = t.match(/^(\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*(gbps|mbps|kbps|bps|g|m|k|[gmk]?bits?\/s|[gmk]b\/s)?$/i);
     if (!m) return 0;
     const unit = (m[2] || "").toLowerCase();
     const mul = unit.startsWith("g") ? 1e9 : unit.startsWith("m") ? 1e6 : unit.startsWith("k") ? 1e3 : 1;
@@ -2722,8 +2769,9 @@
       const sr = +m[1] * ((m[2] || "").toLowerCase().startsWith("k") ? 1e3 : 1);
       return Number.isFinite(sr) && sr > 0 ? sr : 0;
     };
-    // "48 kHz"처럼 단위 앞에 공백이 있어도 한 값으로 본다
-    const toks = String(v || "").trim().replace(/(\d)\s+(khz|hz)\b/gi, "$1$2").split(/[\s;]+/).filter(Boolean);
+    // "48 kHz"·"48 k"처럼 단위 앞에 공백이 있어도 한 값으로 본다 (안 그러면 "48 k"는
+    // 48로 읽혀 대역폭·채널 동률에서 44100 트랙에 밀린다. "48 kbps"는 단위가 달라 안 붙인다)
+    const toks = String(v || "").trim().replace(/(\d)\s+(khz|hz|k)\b/gi, "$1$2").split(/[\s;]+/).filter(Boolean);
     // 천 단위 쉼표가 아닌 쉼표는 목록 구분자다 ("44100,48000"). 단, "44,1kHz"처럼
     // 소수점 쉼표로 보이는 값은 쪼개면 44와 1000이 돼 엉뚱하므로 한 값으로 읽는다
     const vals = toks.flatMap((t) => /^\d{1,3}(,\d{3})+(\.\d+)?(khz|hz|k)?$/i.test(t) ? [one(t)]
@@ -2996,8 +3044,11 @@
       // (못 읽으면 0이 돼 SegmentTemplate 세그먼트 수를 못 셈). 연·월은 길이가 일정하지 않아 제외.
       // PT1,5M 소수점 쉼표(ISO 8601 허용 표기)·pt30m 소문자·앞뒤 공백도 같은 기준으로 읽는다
       // (기간은 소수 필드라 쉼표는 천 단위가 아니라 소수점이다)
+      // P0Y0M0DT1H처럼 0인 연·월을 붙여 적는 인코더도 같은 기준으로 읽는다
+      // (0은 길이가 일정해 연·월 제외와 충돌이 없고, 0이 아닌 연·월은 기존대로 제외)
       const num = "(\\d+(?:[.,]\\d*)?|[.,]\\d+)"; // 1.2.3·1,2,3 같은 값은 숫자가 아니라 0 길이가 된다
-      const m = String(v || "").trim().match(new RegExp(`^P(?:${num}W)?(?:${num}D)?(?:T(?:${num}H)?(?:${num}M)?(?:${num}S)?)?$`, "i"));
+      const zero = "0+(?:[.,]0+)?";
+      const m = String(v || "").trim().match(new RegExp(`^P(?:${zero}Y)?(?:${zero}M)?(?:${num}W)?(?:${num}D)?(?:T(?:${num}H)?(?:${num}M)?(?:${num}S)?)?$`, "i"));
       const n = (s) => +(s || "0").replace(",", ".");
       const total = m ? n(m[1]) * 604800 + n(m[2]) * 86400 + n(m[3]) * 3600 + n(m[4]) * 60 + n(m[5]) : 0;
       return Number.isFinite(total) ? total : 0; // 거대한 길이는 Infinity가 돼 세그먼트 루프가 끝나지 않는다
@@ -3480,8 +3531,9 @@
       doneBytes = parts.reduce((sum, part) => sum + (part ? part.size : 0), 0),
       bytes = doneBytes;
     // 구간 길이가 전부 적혀 있으면 예상 용량이 정확하다 (BYTERANGE·SegmentList)
-    const rangeEst = tasks.length && tasks.every((t) => t.r)
+    const rangeSum = tasks.length && tasks.every((t) => t.r)
       ? tasks.reduce((sum, t) => sum + (t.r[1] - t.r[0] + 1), 0) : 0;
+    const rangeEst = Number.isFinite(rangeSum) && rangeSum > 0 ? rangeSum : 0; // 구간 합이 넘치면 조각 평균 추정으로 폴백
     if (jobKey) { jobAdd(jobKey, rangeEst || est0, !!rangeEst); jobSetGot(jobKey, bytes); }
     if (done) setStatus(`이어받기 · ${done}/${tasks.length}부터 계속`, jobKey ? jobFrac() : done / tasks.length, true);
     let limit = 3, active = 0, lastErr = 0;
@@ -3851,7 +3903,7 @@
         // 다시 받은 항목은 최신으로 옮겨 20000개 제한에서 먼저 지워지지 않게
         items.forEach((item, n) => { // 부분 실패 시 실패한 항목까지 "받음"으로 기록하지 않음
           if (!results[n] || results[n].status !== "fulfilled") return;
-          histKeys(item.u).forEach((k) => { doneHist.delete(k); doneHist.add(k); });
+          histStoreKeys(item.u).forEach((k) => { doneHist.delete(k); doneHist.add(k); });
         });
         saveHist();
       } catch {}
