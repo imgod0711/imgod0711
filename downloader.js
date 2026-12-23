@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.126-dev";
+  const VER = "2.6.127-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -905,6 +905,7 @@
     if (!est) return null;
     return Math.min(allDone ? 1 : .99, got / est); // 실제 비율 그대로 (전부 끝나기 전엔 100%로 보이지 않게)
   };
+  let retryActive = 0, retryTxt = ""; // 재시도 대기 중인 연결 수·문구 (끝나면 바로 지워 진행 문구로 돌아간다)
   const jobReport = (force = false) => {
     // 일시정지 문구 고정 (재개하면 다음 진행에서 갱신). 종료 뒤 늦게 끝난 크기
     // 확인이 완료·취소 최종 문구를 진행 문구로 덮지 않게 실행 중에만 보고한다
@@ -920,9 +921,11 @@
     const speed = now > tOld ? Math.max(0, (got - bOld) / 1048576 / ((now - tOld) / 1000)) : 0;
     const eta = est > got && speed > 0 ? " · " + fmtEta(Math.ceil((est - got) / 1048576 / speed)) : "";
     if (!got && !est) { setStatus(job.label || "준비 중…", 0, false, force); return; } // 크기 확인 전엔 개수 문구만
-    if (/재시도 중/.test(lastStatusTxt)) { setStatus(lastStatusTxt, jobFrac(), false, force); return; } // 이미지 병렬 진행이 재시도 안내를 덮지 않게
     const size = est ? `${fmtSize(got)} / ${approx || unknown ? "약 " : ""}${fmtSize(est)}` : fmtSize(got);
-    const txt = (job.label ? job.label + " · " : "") + size + " · " + fmtSpeed(speed) + eta;
+    // 한 연결이 재시도 대기 중이어도 다른 연결·이미지는 계속 받으므로, 재시도 문구만
+    // 고정하면 "재시도 중인데 퍼센트만 오르는" 상태가 된다. 받은 양·속도를 함께 보여주고
+    // 재시도 대기가 끝나면(retryActive 0) 바로 일반 진행 문구로 돌아간다
+    const txt = (retryActive > 0 ? retryTxt + " · " : job.label ? job.label + " · " : "") + size + " · " + fmtSpeed(speed) + eta;
     setStatus(txt, jobFrac(), false, force);
   };
   // 직접 파일·이미지 예상 용량: HEAD Content-Length, 안 되면 Range 0-0의 전체 길이.
@@ -2119,7 +2122,7 @@
       const ended = /^(완료|실패:|취소)/.test(txt) || /^이미지 \d+개 저장/.test(txt); // 완료·실패·취소(이미지만 부분 실패·새 탭 포함) 뒤에도 재생 중으로 보이면 안 된다
       const retrying = /재시도 중/.test(txt); // 확대·축소 패널은 주황 재시도 문구인데 미디어 바 제목만 "다운로드 중"이면 같은 불일치
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: pct != null && pct < 100 ? `${paused ? "일시정지됨" : retrying ? txt : "다운로드 중"} ${pct}%` : txt,
+        title: pct != null && pct < 100 ? `${paused ? "일시정지됨" : retrying ? txt.split(" · ")[0] : "다운로드 중"} ${pct}%` : txt,
         artist: title,
         album: txt,
         artwork: thumbSrc ? [{ src: thumbSrc }] : [],
@@ -2139,7 +2142,7 @@
     liveEl.textContent = liveEl.textContent === txt ? txt + "\u00a0" : txt;
   };
   let vidLabel = "", lastMiniKey = "", lastStatusTxt = "", lastBarColor = "", lastMiniPct = ""; // 영상 개수 / 축소 상세·상태 문구·바 색 캐시 (같은 값이면 DOM을 다시 쓰지 않음)
-  const infoRank = (part) => /^이미지 \d+\/\d+/.test(part) ? -1 : /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^(영상|이미지) \d+\/\d+/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 이미지 개수·남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
+  const infoRank = (part) => /재시도 중/.test(part) ? -2 : /^이미지 \d+\/\d+/.test(part) ? -1 : /남은/.test(part) ? 0 : /[KMG]B\/s/.test(part) ? 1 : /^(영상|이미지) \d+\/\d+/.test(part) ? 3 : /[KMG]B/.test(part) ? 2 : 4; // 이미지 개수·남은 시간·속도(GB/s 포함)·받은 양·영상 개수 순
   const setStatus = (txt, frac, say, forceMedia) => {
     if (vidLabel && /[KMG]B/.test(txt) && !txt.startsWith("영상 ")) txt = vidLabel + " · " + txt;
     if (/[KMG]B/.test(txt)) { // 확대 정보 순서 항상: 남은 시간(있으면 맨 앞)·속도·받은 양·영상 개수
@@ -2181,7 +2184,7 @@
       : /^완료/.test(txt) && !/새 탭/.test(txt) ? "#30d158"
       : /^취소/.test(txt) ? C.sub : C.accent;
     if (barColor !== lastBarColor) { lastBarColor = barColor; barEl.style.background = barColor; miniBar.style.background = barColor; }
-    const miniParts = retrying || pausedMini ? [txt] : txt.split(" · ").filter((part) => /(영상|이미지) \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
+    const miniParts = pausedMini ? [txt] : txt.split(" · ").filter((part) => /재시도 중/.test(part) || /(영상|이미지) \d+\/\d+|[KMG]B(?!\/s)|[KMG]B\/s|남은/.test(part)) // GB/s 속도도 축소 패널에서 빠지지 않게
       .sort((a, b) => (/^(영상|이미지) \d+\/\d+/.test(a) ? 3 : infoRank(a)) - (/^(영상|이미지) \d+\/\d+/.test(b) ? 3 : infoRank(b))); // 윗줄 남은 시간·속도, 아랫줄 받은 양·개수
     const miniKey = miniParts.join("\u0001");
     if (miniKey !== lastMiniKey) {
@@ -2189,7 +2192,7 @@
       const cells = [];
       miniParts.forEach((part, i) => {
         cells.push(el("span", "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box" +
-          (retrying || pausedMini ? ";grid-column:1/-1" : ""), part)); // 재시도·일시정지 문구는 한 칸에 잘리지 않게 전체 너비
+          (pausedMini ? ";grid-column:1/-1" : ""), part)); // 재시도·일시정지 문구는 한 칸에 잘리지 않게 전체 너비
         if (i % 2 === 0 && miniParts[i + 1] !== undefined) cells.push(el("span", `color:${C.border};box-sizing:border-box`, "|")); // 열 구분
       });
       miniDetail.replaceChildren(...cells);
@@ -2434,7 +2437,10 @@
       const retryable = timedOut || err.message === "stall" || err.name === "TypeError" || rangeRetry || formRetry ||
         /^(408|429|5\d\d)$/.test(err.message || "");
       if (retryable && attempt < 8) {
-        if (!panel._paused && !rangeRetry && !formRetry) setStatus(`연결 재시도 중 (${attempt + 1}/8)`, lastFrac);
+        const showRetry = !rangeRetry && !formRetry;
+        if (showRetry) { retryActive++; retryTxt = `연결 재시도 중 (${attempt + 1}/8)`; }
+        try {
+        if (!panel._paused && showRetry) setStatus(retryTxt, lastFrac, false, true); // 미디어 바에도 바로 표시 (1초 갱신 제한 우회)
         // 대기를 잘게 나눠 취소가 최대 15초 늦게 먹지 않게 (간격·8번 재시도는 그대로)
         const waitMs = rangeRetry || formRetry ? 0 : Math.max(Math.min(1000 * 2 ** attempt, 15000), retryAfter); // 서버가 더 기다리라고 하면 그만큼 (최대 15초)
         for (let waited = 0; waited < waitMs && !ctrl.signal.aborted; waited += 200)
@@ -2444,6 +2450,9 @@
         // (취소하면 바로 빠져나가고, 재시도 간격·8번 상한은 그대로)
         while (panel._paused && !ctrl.signal.aborted) await sleep(200);
         if (ctrl.signal.aborted) fail("stop");
+        } finally {
+          if (showRetry) { retryActive = Math.max(0, retryActive - 1); if (!retryActive && !ctrl.signal.aborted) jobReport(true); } // 재시도 문구가 진행 중에 남지 않게
+        }
         return fetchRetry(url, ctrl, handler, attempt + 1, range);
       }
       fail(timedOut || err.message === "stall" ? "time" : err.name === "TypeError" ? "CORS" : err.message);
