@@ -3,7 +3,7 @@
 // 주요 행동 하나만 강조, 정직한 진행률, 라이트/다크 자동 대응.
 (async () => {
   const doc = document;
-  const VER = "2.6.127-dev";
+  const VER = "2.6.128-dev";
   const old = doc.getElementById("_v");
   if (old) {
     if (old._r) return;
@@ -1306,6 +1306,7 @@
     `flex:1;width:100%;min-width:0;${btnCss};background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),${C.accent};box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,122,255,.35);color:#fff;font-size:15px`,
     list.length > 1 ? "전체 다운로드" : "다운로드"); // probe 끝나기 전에도 확정 문구로
   const syncPrimaryBtn = () => { // 주 버튼 문구·활성 상태를 한곳에서 맞춤
+    if (panel._choosing) return; // 선택 행 동안은 "선택 항목만 다운로드" 문구 유지 (선택을 바꿔도)
     const noneLeft = probeDone && !probeOk.some(Boolean) && !imgUrls.length; // 확인 뒤 받을 게 하나도 없음
     primaryBtn.textContent = noneLeft ? "받을 영상이 없어요" :
       !selected.size && selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` :
@@ -1685,11 +1686,13 @@
     imgUrls = [...urls]; // 전부 표시
     const imgAllBtn = el("button", pillCss, "이미지 전체 선택");
     syncImgOnlyBtn = () => { // 동영상 없이 이미지만 받는 경우의 주 버튼
+      if (panel._choosing) return; // 선택 행 동안은 "선택 항목만 다운로드" 문구 유지
       primaryBtn.disabled = !selectedImgs.size;
       primaryBtn.style.opacity = selectedImgs.size ? "1" : ".45";
       primaryBtn.textContent = selectedImgs.size ? `선택 이미지 저장 (${selectedImgs.size}개)` : "이미지를 선택하세요";
       primaryBtn.onclick = async (e) => {
-        if (panel._r || panel._choosing) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 저장이 겹침
+        if (panel._choosing) { panel._confirmSelected?.(); return; } // 선택 행에서 한 번 더 누르면 선택 이미지만 저장
+        if (panel._r) return;
         stampRun(); // 파일명 시간은 확인·선택 대기가 아니라 저장 버튼 누른 순간
         // 이미 받은 이미지가 섞인 재저장도 영상과 같은 선택을 거친다.
         // 자동 저장은 받은 이미지를 미리 빼고 눌러서 여기 걸리지 않는다
@@ -1893,6 +1896,8 @@
   };
   const askAlready = async () => { // 이미 받은 항목이 섞인 재다운로드 선택 (영상·이미지만 흐름 공통)
     panel._choosing = true;
+    const prevLabel = primaryBtn.textContent;
+    primaryBtn.textContent = "선택 항목만 다운로드"; // 다운로드 버튼을 한 번 더 누르면 선택한 항목만 (이미 받은 것 포함) 받는다
     try {
       return await new Promise((resolve) => {
         const row = el("div", "display:flex;gap:8px;margin-top:8px;box-sizing:border-box");
@@ -1900,7 +1905,7 @@
           const btn = el("button", `flex:1;${btnCss};font-size:15px;white-space:nowrap;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);background:${C.accentBg};color:${C.accent}`, label); // 선택 행도 주버튼과 같은 15px, 줄바꿈 방지
           // 키보드로 골랐으면 행이 사라지며 포커스가 없어지지 않게 보이는 버튼으로 옮긴다 (마우스는 건드리지 않음).
           // 호출 쪽이 선택을 비우거나 다운로드를 시작하면 주 버튼이 비활성화되므로, 그 정리가 끝난 뒤에 판단한다
-          btn.onclick = (ev) => { choiceRow = null; row.remove(); if (!ev.detail) setTimeout(() => {
+          btn.onclick = (ev) => { panel._confirmSelected = null; choiceRow = null; row.remove(); if (!ev.detail) setTimeout(() => {
             // 그사이 다른 곳으로 옮긴 포커스(행·닫기·호출 쪽이 옮긴 일시정지 등)는 끌어오지 않는다.
             // 행이 사라져 포커스가 없어졌을 때만 보이는 버튼으로 옮긴다 (본·이미지만 흐름과 동일)
             const ae = root.activeElement;
@@ -1914,9 +1919,14 @@
         // 펼칠 때 expand가 flex로 되살리므로 접힌 동안은 숨기고 선택 필요만 알린다
         if (miniOpen) { row.style.display = "none"; markChoiceMini(); }
         choiceRow = row;
+        panel._confirmSelected = () => { panel._confirmSelected = null; choiceRow = null; row.remove(); resolve("all"); };
         card.insertBefore(row, actions);
       });
-    } finally { panel._choosing = false; }
+    } finally {
+      panel._choosing = false;
+      panel._confirmSelected = null;
+      if (!panel._r && primaryBtn.textContent === "선택 항목만 다운로드") primaryBtn.textContent = prevLabel;
+    }
   };
   // 가만히 있을 때는 접지 않는다. 접힘은 스크롤할 때만 일어나고, 높이 변화는 애니메이션으로 잇는다.
   // 접힘/펼침: 높이만 줄이면 내용이 순간 교체돼 스냅처럼 보인다.
@@ -3715,7 +3725,8 @@
   }
 
   primaryBtn.onclick = async (e) => {
-    if (panel._r || panel._choosing || !list.length) return; // 선택 행이 떠 있는 동안 다시 누르면 행이 쌓이고 다운로드가 겹침
+    if (panel._choosing) { panel._confirmSelected?.(); return; } // 선택 행에서 한 번 더 누르면 선택 항목만 다운로드
+    if (panel._r || !list.length) return;
     stampRun(); // 파일명 시간은 확인·선택 대기가 아니라 다운로드 버튼 누른 순간
     if (!selected.size && !selectedImgs.size && list.length > 1) { // 아무것도 안 골랐으면 전체 다운로드 (이미지 포함)
       list.forEach((_, i) => { if (probeOk[i] !== false) selected.add(i); });
